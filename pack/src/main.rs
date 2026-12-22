@@ -8,8 +8,15 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     // Temporary build files. Set CARGO_TARGET_DIR to a short path if Windows says a path is too long.
     let temp = std::env::var_os("CARGO_TARGET_DIR").map_or(root.join("target"), Into::into);
+    let hidden: Vec<String> = ["CARGO_HOME", "USERPROFILE", "HOME"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .map(|dir| format!("--remap-path-prefix={dir}=~"))
+        .collect();
     let ok = Command::new(env!("CARGO"))
         .current_dir(root)
+        // Keep this computer's folder names out of the finished file.
+        .env("CARGO_ENCODED_RUSTFLAGS", hidden.join("\u{1f}"))
         .args(["build", "-p", "nudge", "--release", "--target", "wasm32-unknown-unknown"])
         .status()
         .expect("could not start cargo")
