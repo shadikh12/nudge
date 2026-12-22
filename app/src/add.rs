@@ -215,7 +215,7 @@ impl App {
             Tool::Comment | Tool::Paste => return,
         };
         let group = item::id(&spot.parent).unwrap();
-        self.insert(group, &spot.parent, spot.before, id, Added { kind: kind.into(), html, from: vec![], what: String::new() }, |_| {});
+        self.insert(group, &spot.parent, spot.before, id, Added { kind: kind.into(), html, from: vec![], what: String::new(), look: Default::default() }, |_| {});
         self.pick.set(Some(Pick { screen: spot.screen, id }));
         self.active.set(spot.screen);
         self.done("");

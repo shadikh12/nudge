@@ -2,6 +2,7 @@
 
 use crate::json::{map, Json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct StyleChange {
@@ -50,6 +51,8 @@ pub struct Added {
     pub from: Vec<(u32, u32)>,
     /// For something pasted: what it is.
     pub what: String,
+    /// CSS it needs to look as it did where it was copied, for each screen.
+    pub look: Rc<[String]>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -125,7 +128,7 @@ impl Changes {
             ])).collect())),
             ("places", Json::List(self.places.iter().map(|(i, p)| Json::List(vec![(*i).into(), ids(&p.old), ids(&p.new)])).collect())),
             ("added", Json::List(self.added.iter().map(|(i, a)| map([
-                ("id", (*i).into()), ("kind", a.kind.clone().into()), ("html", a.html.clone().into()), ("what", a.what.clone().into()),
+                ("id", (*i).into()), ("kind", a.kind.clone().into()), ("html", a.html.clone().into()), ("what", a.what.clone().into()), ("look", a.look.to_vec().into()),
                 ("from", Json::List(a.from.iter().map(|f| Json::List(vec![f.0.into(), f.1.into()])).collect())),
             ])).collect())),
             ("names", Json::List(self.names.iter().map(|(i, n)| Json::List(vec![(*i).into(), n.clone().into()])).collect())),
@@ -168,7 +171,7 @@ impl Changes {
             }).collect(),
             added: rows("added").map(|r| {
                 let from = r.get("from").list().iter().map(|f| (id(f.list().first()), id(f.list().get(1))));
-                (id(Some(r.get("id"))), Added { kind: r.get("kind").text(), html: r.get("html").text(), from: from.collect(), what: r.get("what").text() })
+                (id(Some(r.get("id"))), Added { kind: r.get("kind").text(), html: r.get("html").text(), from: from.collect(), what: r.get("what").text(), look: r.get("look").list().iter().map(Json::text).collect() })
             }).collect(),
             names: rows("names").map(|r| (id(r.list().first()), text(r.list().get(1)))).collect(),
             locked: ids(Some(j.get("locked"))).into_iter().collect(),
@@ -266,8 +269,8 @@ mod tests {
         let attr = |old: Option<&str>| AttrChange { id: 4, name: "src".into(), old: old.map(Into::into), new: None };
         c.pictures.insert(4, PictureChange { old_name: "a.svg".into(), new_name: "b.png".into(), attrs: vec![attr(None), attr(Some(""))] });
         c.set_place(2, vec![3, 4], vec![4, 90, 3]);
-        c.added.insert(90, Added { kind: "copy".into(), html: "<p>".into(), from: vec![(90, 3), (91, 5)], what: String::new() });
-        c.added.insert(92, Added { kind: "pasted".into(), html: "<i>".into(), from: vec![(92, 0)], what: "box".into() });
+        c.added.insert(90, Added { kind: "copy".into(), html: "<p>".into(), from: vec![(90, 3), (91, 5)], what: String::new(), look: Rc::default() });
+        c.added.insert(92, Added { kind: "pasted".into(), html: "<i>".into(), from: vec![(92, 0)], what: "box".into(), look: vec!["a{}".to_string(), String::new()].into() });
         c.names.insert(3, "כותרת".into());
         c.locked.insert(4);
         c.comments.push(Comment { id: 95, screen: 1, item: 3, across: 0.5, down: 0.25, x: 1.0, y: 2.0, text: "שלום\n\"".into() });

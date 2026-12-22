@@ -1,6 +1,6 @@
 //! "Copy changes for Claude": a short text and a JSON file with only what really changed.
 
-use crate::changes::Changes;
+use crate::changes::{Added, Changes};
 use crate::describe::{self, Line};
 use crate::edit::Pick;
 use crate::item;
@@ -85,7 +85,7 @@ impl App {
     }
 
     /// Without an original that can be named, a copy is just a new item.
-    fn is_copy(&self, a: &crate::changes::Added) -> bool {
+    fn is_copy(&self, a: &Added) -> bool {
         let known = |i: u32| self.alive(i) || self.page.borrow().as_ref().is_some_and(|p| p.source(i).is_some());
         a.kind == "copy" && a.from.first().is_some_and(|f| known(f.1))
     }
@@ -210,6 +210,19 @@ impl App {
         self.show_marks();
     }
 
+    /// A copy that would look different in its new place: say how it should look.
+    fn look_text(&self, id: u32, a: &Added) -> Option<String> {
+        if a.look.iter().all(String::is_empty) {
+            return None;
+        }
+        let sizes = (0..SCREENS.len()).filter_map(|screen| {
+            let r = item::rect(&self.element(Pick { screen, id })?);
+            (r.w > 0.0).then(|| format!("{} × {} px on {}", r.w.round(), r.h.round(), SCREENS[screen].0))
+        });
+        let sizes: Vec<_> = sizes.collect();
+        Some(format!("It must look the same as where I copied it. The CSS there doesn't all apply in the new place, so add what is missing. Size: {}.", sizes.join(", ")))
+    }
+
     fn screens_text(&self, s: &[usize]) -> String {
         if s.is_empty() || s.len() == SCREENS.len() {
             "all screens".into()
@@ -278,6 +291,10 @@ impl App {
             if !e.also.is_empty() {
                 t += &format!("   for this to work I also set: {}\n", e.also.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("; "));
             }
+            let look = c.added.get(&e.item).filter(|_| matches!(e.kind, "add" | "duplicate")).and_then(|a| self.look_text(e.item, a));
+            if let Some(l) = &look {
+                t += &format!("   {l}\n");
+            }
             if let Some(s) = info.get("selector").maybe() {
                 t += &format!("   find it: {s}\n");
             }
@@ -298,6 +315,9 @@ impl App {
             }
             if !e.also.is_empty() {
                 one.push(("also_set".into(), Json::Map(e.also.iter().map(|(k, v)| (k.clone(), v.clone().into())).collect())));
+            }
+            if let Some(l) = look {
+                one.push(("look".into(), l.into()));
             }
             if !e.words.is_empty() {
                 one.push(("in_words".into(), e.words.clone().into()));

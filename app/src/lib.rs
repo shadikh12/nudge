@@ -14,6 +14,7 @@ pub mod json;
 pub mod mhtml;
 mod layers;
 mod panel;
+mod look;
 mod pages;
 mod png;
 mod sample;

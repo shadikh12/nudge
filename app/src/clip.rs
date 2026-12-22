@@ -6,7 +6,8 @@ use crate::edit::{put_inline, Pick};
 use crate::files;
 use crate::import::FileSet;
 use crate::item;
-use crate::ui::App;
+use crate::look::{self, Seen};
+use crate::ui::{App, SCREENS};
 use js_sys::futures::spawn_local;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -30,7 +31,9 @@ pub struct Clip {
     here: String,
     elsewhere: String,
     pictures: Vec<(String, Data)>,
-    look: Vec<String>,
+    /// The group it was in.
+    group: Option<u32>,
+    seen: Vec<Seen>,
 }
 
 #[derive(Clone)]
@@ -47,16 +50,6 @@ fn urls(text: &str) -> BTreeSet<String> {
             let end = text[i..].find(['"', '\'', ')', ' ', '<', '&', ',']).map_or(text.len(), |e| i + e);
             text[i..end].to_string()
         })
-        .collect()
-}
-
-/// Enough to notice that another page has no CSS for this item.
-fn look(el: &Element) -> Vec<String> {
-    let list = el.query_selector_all("*").unwrap();
-    let inside = (0..list.length().min(40)).filter_map(|i| Some(list.item(i)?.unchecked_into::<Element>()));
-    std::iter::once(el.clone())
-        .chain(inside)
-        .map(|e| ["background-color", "border-top-width", "border-top-left-radius"].map(|n| item::css(&e, n)).join(" "))
         .collect()
 }
 
@@ -108,6 +101,8 @@ impl App {
         let from = format!("copy of {} (from my page \"{title}\", {})", self.short_name(p.id), page.file);
         let mut text = html.clone();
         styles.values().for_each(|s: &StyleChange| text += &format!(" {} {} {}", s.old, s.new, s.inline.0));
+        let seen: Vec<Seen> = (0..SCREENS.len()).map(|screen| self.element(Pick { screen, id: p.id }).map(|e| look::see(&e)).unwrap_or_default()).collect();
+        seen.iter().for_each(|s| text += &format!(" {}", s.text()));
         let pictures = urls(&text).into_iter().filter_map(|u| {
             let own = self.pics.borrow().iter().find(|x| x.url == u).map(|x| Data::Own(x.name.clone(), x.mime.clone(), x.data.clone()));
             let data = own.or_else(|| page.asset(&u).map(|(set, i)| Data::File(files::name(&set.paths[i]).to_string(), set, i)))?;
@@ -118,7 +113,8 @@ impl App {
             screen: p.screen,
             tag: el.local_name(),
             pictures: pictures.collect(),
-            look: look(&el),
+            group: el.parent_element().and_then(|u| item::id(&u)),
+            seen,
             names: c.names.iter().filter(|n| ids.contains(n.0)).map(|(k, v)| (*k, v.clone())).collect(),
             elsewhere: if page.source(p.id).is_some() { from } else { kind.clone() },
             here: kind,
@@ -218,6 +214,7 @@ impl App {
                 match app.add_pic(&name, &mime, data) {
                     Ok((new, _)) => {
                         clip.html = clip.html.replace(&old, &new);
+                        clip.seen.iter_mut().for_each(|s| s.replace(&old, &new));
                         for s in clip.styles.values_mut() {
                             for part in [&mut s.old, &mut s.new, &mut s.inline.0] {
                                 *part = part.replace(&old, &new);
@@ -229,9 +226,6 @@ impl App {
             }
             app.put(&clip, screen, &parent, before);
             app.reveal();
-            if app.picked().is_some_and(|e| look(&e) != clip.look) && screen == clip.screen {
-                app.toast("Pasted. It looks different here, because this page doesn't have the same CSS.", false);
-            }
         });
     }
 
@@ -279,11 +273,13 @@ impl App {
             html: copy.outer_html(),
             from: clip.ids.iter().map(|o| (new[o], if linked { *o } else { 0 })).collect(),
             what: if linked { String::new() } else if here { clip.here.clone() } else { clip.elsewhere.clone() },
+            look: Default::default(),
         };
         self.insert(group, parent, before, id, added, |c| {
             c.styles.extend(clip.styles.iter().map(|((s, o, n), v)| ((*s, new[o], n.clone()), v.clone())));
             c.names.extend(clip.names.iter().map(|(o, n)| (new[o], n.clone())));
         });
+        self.keep_look(id, &new, &clip.seen, !here || clip.group != Some(group));
         // An item with a fixed place would cover another one exactly, as if nothing happened.
         for screen in 0..self.frames.borrow().len() {
             let p = Pick { screen, id };

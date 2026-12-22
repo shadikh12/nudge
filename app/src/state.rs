@@ -95,6 +95,20 @@ impl Frame {
         made
     }
 
+    /// The CSS of pasted items.
+    fn put_looks(&self, css: &str) {
+        let Some(doc) = self.iframe.content_document() else { return };
+        let style = doc.query_selector("style[data-looks]").ok().flatten().or_else(|| {
+            let s = doc.create_element("style").ok()?;
+            s.set_attribute("data-looks", "").ok()?;
+            doc.query_selector("head").ok()??.append_child(&s).ok()?;
+            Some(s)
+        });
+        if let Some(s) = style {
+            s.set_text_content(Some(css));
+        }
+    }
+
     fn apply(&self, screen: usize, old: &Changes, new: &Changes) {
         let mut made = false;
         let parents: BTreeSet<u32> = old.places.keys().chain(new.places.keys()).copied().collect();
@@ -103,6 +117,11 @@ impl Frame {
             if let Some(parent) = self.find(id) {
                 made |= self.arrange(&parent, id, want, &new.added);
             }
+        }
+        let looks = |c: &Changes| c.added.values().filter_map(|a| a.look.get(screen)).filter(|l| !l.is_empty()).cloned().collect::<Vec<_>>();
+        let want = looks(new);
+        if want != looks(old) {
+            self.put_looks(&want.join("\n"));
         }
         for id in old.texts.keys().chain(new.texts.keys()).copied().collect::<BTreeSet<u32>>() {
             let was = old.texts.get(&id).map(|t| &t.new_html);
