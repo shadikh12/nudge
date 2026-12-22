@@ -13,7 +13,7 @@ js-sys = "=0.3.107"
 [dependencies.web-sys]
 version = "=0.3.107"
 features = [
-  "AddEventListenerOptions", "Blob", "BlobPropertyBag", "CaretPosition", "CssStyleDeclaration", "DataTransfer",
+  "AddEventListenerOptions", "Storage", "Blob", "BlobPropertyBag", "CaretPosition", "CssStyleDeclaration", "DataTransfer",
   "DataTransferItem", "DataTransferItemList", "Document", "DocumentType", "DomParser", "DomRect", "DomTokenList",
   "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "FileSystemEntry", "FocusOptions", "HtmlDocument", "HtmlCollection", "Range", "Selection", "Text",
   "HtmlButtonElement", "HtmlTextAreaElement", "HtmlSelectElement", "HtmlTemplateElement", "HtmlImageElement",

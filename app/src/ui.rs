@@ -207,6 +207,18 @@ impl App {
         });
         self.click("close-start", |a| a.show("start", false));
         self.click("choose-folder", |a| a.el("folder").click());
+        let buttons = self.doc.query_selector_all(".theme").unwrap();
+        for i in 0..buttons.length() {
+            let app = self.clone();
+            on::<Event>(&buttons.item(i).unwrap(), "click", move |_| {
+                let root = app.doc.document_element().unwrap();
+                let theme = if root.get_attribute("data-theme").as_deref() == Some("dark") { "light" } else { "dark" };
+                let _ = root.set_attribute("data-theme", theme);
+                if let Ok(Some(s)) = window().unwrap().local_storage() {
+                    let _ = s.set_item("nudge-theme", theme);
+                }
+            });
+        }
         self.click("site-again", |a| a.el("folder").click());
         let app = self.clone();
         on::<Event>(&self.el("page-search"), "input", move |_| app.search_pages());

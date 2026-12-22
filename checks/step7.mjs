@@ -40,7 +40,7 @@ await run({
     check("the page has its base, header and footer", (await t.js(IN("d.body.innerText.replace(/\\s+/g,' ').trim()"))) === "Home It's your cart About us Text more", await t.js(IN("d.body.innerText")));
     check("Tailwind works on both screens", (await css(t, "h1", "color")) === "rgb(12, 80, 160)" && (await css(t, "h1", "paddingTop")) === "16px" && (await css(t, "nav", "display")) === "flex" && (await css(t, "nav", "display", 1)) === "block");
     check("pictures in the CSS are there", (await css(t, ".bg", "backgroundImage")).includes("blob:")); check("nothing is missing", await t.js("document.getElementById('missing-button').hidden"));
-    await t.js("document.getElementById('open').click()"); await press(t, "page-lang", "עברית"); await press(t, "page-theme", "Light"); await page(t, "pages/about.html");
+    await t.js("document.getElementById('open').click()"); await press(t, "page-lang", "עברית"); await press(t, "page-theme", "Light page"); await page(t, "pages/about.html");
     check("the Hebrew version, right to left", (await t.js(IN("d.documentElement.dir+d.querySelector('h1').textContent+d.querySelector('footer').textContent"))) === "rtlאודותינועוד"); check("light colours", (await css(t, "h1", "color")) === "rgb(200, 100, 0)");
     await t.js("document.getElementById('open').click()"); await page(t, "shop/products.html");
     check("example products with pictures and prices", (await t.js(IN("d.querySelectorAll('article').length+' '+d.querySelector('i').textContent+' '+[...d.images].every(i=>i.naturalWidth>0)"))) === "8 ₪189.00 true"); check("shared page in Hebrew", (await t.js(IN("d.querySelector('h1').textContent"))) === "בית");

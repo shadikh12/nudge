@@ -326,7 +326,7 @@ impl App {
         let now = self.lang.borrow().clone();
         choices("page-lang", known.langs.iter().map(|l| (l.clone(), lang_name(l).to_string(), *l == now)).collect(), |a, l| *a.lang.borrow_mut() = l.into());
         let light = self.light.get();
-        let themes = if known.themes { vec![("dark".into(), "Dark".into(), !light), ("light".into(), "Light".into(), light)] } else { vec![] };
+        let themes = if known.themes { vec![("dark".into(), "Dark page".into(), !light), ("light".into(), "Light page".into(), light)] } else { vec![] };
         choices("page-theme", themes, |a, t| a.light.set(t == "light"));
 
         let box_ = self.el("pages");
