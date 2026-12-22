@@ -68,8 +68,8 @@ impl App {
         let v = self.view.get();
         let (x, y) = ((px - v.x) / v.zoom, (py - v.y) / v.zoom);
         let frames = self.frames.borrow();
-        let i = frames.iter().position(|f| x >= f.x.get() && x < f.x.get() + f.vp.w && y >= 0.0 && y < f.height.get())?;
-        Some((i, x - frames[i].x.get(), y))
+        let i = frames.iter().position(|f| f.holds(x, y))?;
+        Some((i, x - frames[i].x.get(), y - frames[i].y.get()))
     }
 
     pub fn select(&self, pick: Option<Pick>) {
@@ -509,6 +509,7 @@ impl App {
         for i in 0..self.frames.borrow().len() {
             self.measure(i);
         }
+        self.lay_out();
     }
 
     // ---- keyboard -------------------------------------------------------------------------
@@ -668,11 +669,11 @@ impl App {
             }
         });
         // A picture that has just loaded can change the height of the page.
-        let app = self.clone();
+        let (app, page) = (self.clone(), doc.clone());
         on_capture(&doc, "load", move |e| {
             // Only pictures: style sheets also report here, and measuring the page changes one.
             if e.target().is_some_and(|t| t.unchecked_ref::<Element>().local_name() == "img") {
-                app.refit();
+                app.measure_page(&page);
                 app.draw();
             }
         });
@@ -715,7 +716,8 @@ impl App {
 
     pub fn on_canvas(&self, screen: usize, x: f64, y: f64) -> (f64, f64) {
         let v = self.view.get();
-        (v.x + (self.frames.borrow()[screen].x.get() + x) * v.zoom, v.y + y * v.zoom)
+        let f = &self.frames.borrow()[screen];
+        (v.x + (f.x.get() + x) * v.zoom, v.y + (f.y.get() + y) * v.zoom)
     }
 
     // ---- drawing outlines -----------------------------------------------------------------

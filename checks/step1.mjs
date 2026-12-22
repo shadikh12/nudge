@@ -11,7 +11,7 @@ const jobs = {
   async sample() {
     const t = await tab(nudge); await t.until("!document.getElementById('start').hidden", "start"); await t.shot("1-start");
     // The button only works once the Rust part is running.
-    await t.until("document.getElementById('try-sample').click(),document.querySelectorAll('.frame').length===2", "sample"); await t.until(LOADED, "frames"); await sleep(300);
+    await t.until("document.getElementById('try-sample').click(),document.querySelectorAll('.frame.on').length===2", "sample"); await t.until(LOADED, "frames"); await sleep(300);
     await same("sample", t, "app/sample/index.html"); await t.shot("2-sample");
     check("sample: nothing reported missing", await t.js("document.getElementById('missing-button').hidden"));
     const T = "document.getElementById('world').style.transform", box = "JSON.stringify(document.querySelector('.frame').getBoundingClientRect())";
@@ -30,7 +30,7 @@ const jobs = {
     for (let i = 0; i < 40; i++) await t.js("document.getElementById('zoom-in').click()"); const big = await t.js(T);
     for (let i = 0; i < 40; i++) await t.js("document.getElementById('zoom-out').click()"); const small = await t.js(T);
     check("zoom stops at 800% and 5%", big.includes("scale(8)") && small.includes("scale(0.05)"), big + small);
-    await t.js("document.getElementById('fit').click()"); const r = JSON.parse(await t.js("JSON.stringify([...document.querySelectorAll('.frame')].map(f=>f.getBoundingClientRect()))"));
+    await t.js("document.getElementById('fit').click()"); const r = JSON.parse(await t.js("JSON.stringify([...document.querySelectorAll('.frame.on')].map(f=>f.getBoundingClientRect()))"));
     check("both screens fit in the window", r[0].left >= 264 && r[1].right <= 1704, JSON.stringify(r));
     await t.s("Emulation.setDeviceMetricsOverride", { width: 800, height: 700, deviceScaleFactor: 1, mobile: false }); await sleep(200); await t.shot("4-small-window");
     check("no errors in the app", !t.log.length, t.log.join()); check("sample: no internet requests", !t.net.length, t.net.join());
@@ -39,7 +39,7 @@ const jobs = {
     const dir = join(root, "checks/hard"), before = hash(dir), t = await tab(nudge); await sleep(400);
     await pick(t, dir); await t.until("document.querySelectorAll('#pages button').length===2", "page list"); await t.shot("5-choose");
     await t.js("[...document.querySelectorAll('#pages button')].find(b=>b.textContent.endsWith('shop.html')).click()"); await t.until(LOADED, "frames"); await sleep(600);
-    const D = "document.querySelector('.frame iframe').contentDocument", P = "document.querySelectorAll('.frame iframe')[1].contentDocument";
+    const D = "document.querySelector('.frame.on iframe').contentDocument", P = "document.querySelectorAll('.frame.on iframe')[1].contentDocument";
     check("page scripts did not run", await t.js(`!window.hacked && !${D}.querySelector('[data-hacked]')`));
     check("no internet requests", !t.net.length, t.net.join());
     check("screen-height section is one screen tall", await t.js(`${D}.querySelector('.full').offsetHeight===800 && ${P}.querySelector('.full').offsetHeight===844`));
@@ -48,7 +48,7 @@ const jobs = {
     check("waiting picture is shown", await t.js(`${D}.querySelector('#lazy').naturalWidth===200`));
     check("picture choice per screen", await t.js(`${D}.querySelector('#art').currentSrc!==${D}.querySelector('#art').src && ${P}.querySelector('#art').currentSrc===${P}.querySelector('#art').src`));
     check("script inside a list still counts for last-child", await t.js(`getComputedStyle(${D}.querySelectorAll('li')[2]).color==='rgb(255, 0, 0)'`));
-    check("frame is as tall as its page", await t.js(`[...document.querySelectorAll('.frame')].every(f=>{const r=f.firstChild.contentDocument.documentElement;return f.offsetHeight>2000&&r.scrollHeight<=f.offsetHeight})`));
+    check("frame is as tall as its page", await t.js(`[...document.querySelectorAll('.frame.on')].every(f=>{const r=f.firstChild.contentDocument.documentElement;return f.offsetHeight>2000&&r.scrollHeight<=f.offsetHeight})`));
     const m = await t.js("document.getElementById('missing-list').innerText||document.getElementById('missing-list').textContent"); 
     check("missing list names the right things", ["Rubik", "Shop", "lost.jpg", "x-missing.png", "youtube"].every(x => m.includes(x)) && !m.includes("photo.svg"), m);
     await same("hard page", t, "checks/hard/shop.html");
@@ -57,7 +57,7 @@ const jobs = {
   },
   async old() {
     const t = await tab(nudge); await sleep(400); await pick(t, join(root, "checks/hard/old")); await t.until(LOADED, "frames"); await sleep(300);
-    check("old Hebrew encoding is readable", await t.js("document.querySelector('.frame iframe').contentDocument.body.innerText.includes('שלום עולם') && document.getElementById('page-name').textContent==='ישן'"));
+    check("old Hebrew encoding is readable", await t.js("document.querySelector('.frame.on iframe').contentDocument.body.innerText.includes('שלום עולם') && document.getElementById('page-name').textContent==='ישן'"));
     await same("old page", t, "checks/hard/old/old.html");
   },
   async drop() {

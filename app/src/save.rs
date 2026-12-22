@@ -3,12 +3,15 @@
 use crate::add::{blob_url, Pic};
 use crate::changes::Changes;
 use crate::import::{FileSet, Page, Source};
+use crate::pages::{Batch, Job};
 use crate::json::Json;
 use crate::ui::{on, App};
 use js_sys::{futures::{spawn_local, JsFuture}, Array, Object, Promise, Reflect, Uint8Array};
 use std::rc::Rc;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::*;
+
+const NOT_SAVED: &str = "Nudge couldn't save your changes on this computer. Copy them for Claude before you close this window.";
 
 const STORES: [&str; 5] = ["recent", "pages", "changes", "pictures", "site"];
 
@@ -153,12 +156,34 @@ impl App {
         }
     }
 
-    async fn save(self: Rc<Self>, seen: u32) {
-        let Some(key) = self.page_key() else { return };
+    fn to_save(&self) -> Option<(String, Vec<(&'static str, String, JsValue)>)> {
+        let key = self.page_key()?;
         let text = self.fixed(self.history_now().to_json().write(false), true);
         let names: Array = self.pics.borrow().iter().map(|p| JsValue::from(&p.name)).collect();
         let value = object(&[("json", text.into()), ("pictures", names.into())]);
-        let items = vec![("changes", key.clone(), value), ("recent", key.clone(), self.summary(&key))];
+        Some((key.clone(), vec![("changes", key.clone(), value), ("recent", key.clone(), self.summary(&key))]))
+    }
+
+    /// Another page takes over now: write this one's last changes in the background.
+    pub fn flush(&self) {
+        if self.unsaved.replace(0) == 0 {
+            return;
+        }
+        let Some((_, items)) = self.to_save() else { return };
+        self.writing.set(self.writing.get() + 1);
+        let app = self.rc();
+        spawn_local(async move {
+            let done = write(items).await;
+            app.writing.set(app.writing.get() - 1);
+            if let Err(e) = done {
+                console::error_1(&e);
+                app.toast(NOT_SAVED, false);
+            }
+        });
+    }
+
+    async fn save(self: Rc<Self>, seen: u32) {
+        let Some((key, items)) = self.to_save() else { return };
         let ok = write(items).await;
         if self.page_key().as_ref() != Some(&key) || self.unsaved.get() != seen {
             return; // Something newer is on its way.
@@ -171,7 +196,7 @@ impl App {
             Err(e) => {
                 console::error_1(&e);
                 self.el("saved").set_text_content(Some("Not saved"));
-                self.toast("Nudge couldn't save your changes on this computer. Copy them for Claude before you close this window.", false);
+                self.toast(NOT_SAVED, false);
             }
         }
     }
@@ -182,25 +207,22 @@ impl App {
     }
 
     /// Keep a copy of the page itself, so the work can go on another day without choosing the folder again.
-    pub fn keep_page(&self) {
-        let Some((key, which, files)) = self.page.borrow().as_ref().map(|p| (p.key.clone(), p.which(), p.used())) else { return };
-        let Some(set) = self.files.borrow().clone() else { return };
-        let app = self.rc();
-        spawn_local(async move {
-            let work = async {
-                let (paths, datas) = (Array::new(), Array::new());
-                for i in files {
-                    paths.push(&(&set.paths[i]).into());
-                    datas.push(&Uint8Array::from(&set.bytes(i).await?[..]).into());
-                }
-                let value = object(&[("paths", paths.into()), ("files", datas.into()), ("which", (which as f64).into())]);
-                write(vec![("pages", key.clone(), value), ("recent", key.clone(), app.summary(&key))]).await
-            };
-            if let Err(e) = work.await {
-                console::error_1(&e);
-                app.toast("Nudge couldn't keep a copy of this page. Your changes will be lost when you close this window, so copy them for Claude first.", false);
+    pub async fn keep_page(&self) {
+        let Some((key, which, files, set)) = self.page.borrow().as_ref().map(|p| (p.key.clone(), p.which(), p.used(), p.files())) else { return };
+        let recent = self.summary(&key);
+        let work = async {
+            let (paths, datas) = (Array::new(), Array::new());
+            for i in files {
+                paths.push(&(&set.paths[i]).into());
+                datas.push(&Uint8Array::from(&set.bytes(i).await?[..]).into());
             }
-        });
+            let value = object(&[("paths", paths.into()), ("files", datas.into()), ("which", (which as f64).into())]);
+            write(vec![("pages", key.clone(), value), ("recent", key.clone(), recent)]).await
+        };
+        if let Err(e) = work.await {
+            console::error_1(&e);
+            self.toast("Nudge couldn't keep a copy of this page. Your changes will be lost when you close this window, so copy them for Claude first.", false);
+        }
     }
 
     pub fn keep_picture(&self, name: &str, mime: &str, data: &[u8]) {
@@ -217,7 +239,7 @@ impl App {
     }
 
     /// Earlier work on this page, if there is any. Its pictures go back into memory.
-    pub async fn earlier(&self, page: &Page) -> Result<Option<Json>, JsValue> {
+    pub async fn earlier(&self, page: &Page) -> Result<Option<(Json, Vec<Pic>)>, JsValue> {
         let saved = read("changes", &page.key).await?;
         let Some(json) = Json::parse(&text(&saved, "json")) else { return Ok(None) };
         let count = get(&saved, "pictures").dyn_into::<Array>().map_or(0, |a| a.length());
@@ -228,8 +250,7 @@ impl App {
             let mime = text(&p, "mime");
             pics.push(Pic { url: blob_url(&data, &mime)?, name: text(&p, "name"), mime, data });
         }
-        *self.pics.borrow_mut() = pics;
-        Ok(Some(json))
+        Ok(Some((json, pics)))
     }
 
     /// Saved work, ready to show. Call after the page itself is in place.
@@ -237,37 +258,32 @@ impl App {
         Changes::from_json(&Json::parse(&self.fixed(json.write(false), false))?)
     }
 
-    pub fn open_saved(&self, key: String) {
-        self.busy("Opening your page…");
-        let app = self.rc();
-        spawn_local(async move {
-            let work = async {
-                let p = read("pages", &key).await?;
-                let list = |k: &str| get(&p, k).dyn_into::<Array>().map(|a| a.iter().map(JsValue::from).collect::<Vec<JsValue>>());
-                let (paths, files) = (list("paths")?, list("files")?);
-                let all = paths.iter().zip(files).map(|(p, f)| (p.as_string().unwrap_or_default(), Source::Kept(f.unchecked_into()))).collect();
-                let set = Rc::new(FileSet::new(all));
-                *app.files.borrow_mut() = Some(set.clone());
-                let page = Page::open(set, get(&p, "which").as_f64().unwrap_or(0.0) as usize).await?;
-                app.show_with_earlier(page, false).await
-            };
-            if let Err(e) = work.await {
-                console::error_1(&e);
-                app.say("Nudge couldn't open this saved page. Choose its folder again.");
-            }
-        });
+    pub async fn open_kept(&self, key: &str) -> Result<(), JsValue> {
+        let p = read("pages", key).await?;
+        let list = |k: &str| get(&p, k).dyn_into::<Array>().map(|a| a.iter().map(JsValue::from).collect::<Vec<JsValue>>());
+        let (paths, files) = (list("paths")?, list("files")?);
+        let all = paths.iter().zip(files).map(|(p, f)| (p.as_string().unwrap_or_default(), Source::Kept(f.unchecked_into()))).collect();
+        let page = Page::open(Rc::new(FileSet::new(all)), get(&p, "which").as_f64().unwrap_or(0.0) as usize).await?;
+        self.show_with_earlier(page, false).await
     }
 
-    /// When Nudge starts: go on with the last page.
+    /// When Nudge starts: go on with the pages that were open.
     pub fn open_last(&self) {
         let app = self.rc();
         spawn_local(async move {
-            let last = recent().await.unwrap_or_default();
+            let last = match app.last_open().await {
+                Some(b) => b,
+                None => {
+                    let all = recent().await.unwrap_or_default();
+                    Batch { jobs: all.first().map(|f| Job::Saved(text(f, "key"))).into_iter().collect(), front: None }
+                }
+            };
             app.load_site().await;
-            if let Some(first) = last.first() {
-                app.open_saved(text(first, "key"));
-            } else {
+            if last.jobs.is_empty() {
                 app.show_site();
+                app.show_recent();
+            } else {
+                app.open_jobs(last);
             }
         });
     }
@@ -279,7 +295,8 @@ impl App {
             let box_ = app.el("recent-list");
             box_.set_text_content(None);
             app.show("recent", !all.is_empty());
-            for r in all.iter().take(8) {
+            // The newest ones, and every page with changes.
+            for (_, r) in all.iter().enumerate().filter(|(i, r)| *i < 8 || get(r, "count").as_f64().unwrap_or(0.0) > 0.0) {
                 let (key, title) = (text(r, "key"), text(r, "title"));
                 let n = get(r, "count").as_f64().unwrap_or(0.0);
                 let when = js_sys::Date::new(&get(r, "at")).to_locale_date_string("en-GB", &JsValue::UNDEFINED).as_string().unwrap_or_default();
@@ -290,7 +307,7 @@ impl App {
                 let count = if n == 0.0 { "no changes".to_string() } else if n == 1.0 { "1 change".into() } else { format!("{n} changes") };
                 open.last_element_child().unwrap().set_text_content(Some(&format!("{count}, {when}")));
                 let (a, k) = (app.clone(), key.clone());
-                on::<Event>(&open, "click", move |_| a.open_saved(k.clone()));
+                on::<Event>(&open, "click", move |_| a.open_jobs(Batch { jobs: vec![Job::Saved(k.clone())], front: None }));
                 let drop_ = app.doc.create_element("button").unwrap();
                 drop_.set_text_content(Some("Remove"));
                 let _ = drop_.set_attribute("aria-label", &format!("Remove {title} from this list"));

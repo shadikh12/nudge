@@ -72,6 +72,11 @@ impl FileSet {
         FileSet { index: Index::new(paths.clone()), paths, sources, used: RefCell::default() }
     }
 
+    /// The same files, for another page.
+    pub fn fork(&self) -> FileSet {
+        FileSet::new(self.paths.iter().cloned().zip(self.sources.iter().cloned()).collect())
+    }
+
     pub async fn bytes(&self, i: usize) -> Result<Vec<u8>, JsValue> {
         self.used.borrow_mut().insert(i);
         match &self.sources[i] {
@@ -189,6 +194,10 @@ fn saved_from(html: &str) -> Option<String> {
 }
 
 impl Page {
+    pub fn files(&self) -> Rc<FileSet> {
+        self.set.clone()
+    }
+
     /// The files to keep when saving, always in the same order.
     pub fn used(&self) -> Vec<usize> {
         self.set.used.borrow().iter().copied().collect()

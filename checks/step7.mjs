@@ -24,9 +24,9 @@ const FILES = {
 };
 for (const [f, d] of Object.entries(FILES)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), d); }
 
-const IN = (e, s = 0) => `(d=>${e})(document.querySelectorAll('.frame iframe')[${s}].contentDocument)`;
+const IN = (e, s = 0) => `(d=>${e})(document.querySelectorAll('.frame.on iframe')[${s}].contentDocument)`;
 const css = (t, sel, p, s = 0) => t.js(IN(`d.defaultView.getComputedStyle(d.querySelector('${sel}')).${p}`, s));
-const change = async (t, act) => { await t.js("window.F=document.querySelector('.frame iframe')"); await act(); await t.until(`document.querySelector('.frame iframe')!==window.F && ${LOADED}`, "page"); await sleep(300); };
+const change = async (t, act) => { await t.js("window.F=document.querySelector('.frame.on iframe')"); await act(); await t.until(`document.querySelector('.frame.on iframe')!==window.F && ${LOADED}`, "page"); await sleep(300); };
 const page = async (t, name) => change(t, () => t.js(`[...document.querySelectorAll('#pages button')].find(b=>b.lastElementChild.textContent==='${name}').click()`));
 const press = (t, box, label) => t.js(`[...document.querySelectorAll('#${box} button')].find(b=>b.textContent==='${label}').click()`);
 const site = async context => { const t = await tab(nudge, 2000, 900, context); await sleep(300); await pick(t, dir, "folder"); await t.until("document.querySelectorAll('#pages button').length===3", "page list"); return t; };

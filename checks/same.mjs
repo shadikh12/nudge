@@ -11,7 +11,7 @@ export async function same(name, t, file, before = "") {
   for (const [i, w, h] of [[0, 1280, 800], [1, 390, 844]]) {
     const o = await tab(pathToFileURL(resolve(root, file)).href, w, h);
     await sleep(250); if (before) await o.js(before);
-    const [a, b] = [await o.js(MEASURE + "(document)"), await t.js(MEASURE + `(document.querySelectorAll('.frame iframe')[${i}].contentDocument)`)];
+    const [a, b] = [await o.js(MEASURE + "(document)"), await t.js(MEASURE + `(document.querySelectorAll('.frame.on iframe')[${i}].contentDocument)`)];
     const diff = a.map((x, k) => [x, b[k]]).filter(([x, y]) => x.t !== "noscript" && x.t !== "sticky" && JSON.stringify(x) !== JSON.stringify(y));
     check(`${name} at ${w}px: all ${a.length} items match the original`, a.length === b.length && !diff.length, `${a.length}/${b.length} ${diff.length} differ: ` + JSON.stringify(diff.slice(0, 4)));
   }

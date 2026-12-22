@@ -3,6 +3,7 @@
 use crate::files;
 use crate::import::{FileSet, Page, Source};
 use crate::jinja::{words, Maker, Words};
+use crate::pages::{Batch, Job};
 use crate::save::{read, text, write, get, object};
 use crate::ui::{on, App};
 use js_sys::{futures::spawn_local, Array, Uint8Array};
@@ -56,7 +57,7 @@ pub fn lang_name(l: &str) -> &str {
 }
 
 /// "pages/about-us.html" → "About us".
-fn title(path: &str) -> String {
+pub fn title(path: &str) -> String {
     let stem = files::name(path).rsplit_once('.').map_or(path, |x| x.0).replace(['-', '_'], " ");
     let mut c = stem.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
@@ -279,7 +280,13 @@ impl App {
         *self.site.borrow_mut() = Some((site, Rc::new(known)));
         self.show("message", false);
         if let Some(lone) = self.waiting.take() {
-            return self.open_lone(lone);
+            let app = self.clone();
+            spawn_local(async move {
+                if let Some(name) = app.find_lone(lone).await {
+                    app.open_jobs(Batch { jobs: vec![Job::Template(name)], front: None });
+                }
+            });
+            return;
         }
         self.show("start", true);
         self.show_site();
@@ -329,22 +336,7 @@ impl App {
         let themes = if known.themes { vec![("dark".into(), "Dark page".into(), !light), ("light".into(), "Light page".into(), light)] } else { vec![] };
         choices("page-theme", themes, |a, t| a.light.set(t == "light"));
 
-        let box_ = self.el("pages");
-        box_.set_text_content(None);
-        for name in site.pages() {
-            let b = self.doc.create_element("button").unwrap();
-            b.set_inner_html("<b></b><span></span>");
-            b.first_element_child().unwrap().set_text_content(Some(&title(&name)));
-            b.last_element_child().unwrap().set_text_content(Some(&name));
-            let app = self.clone();
-            on::<Event>(&b, "click", move |_| {
-                let lang = app.lang.borrow().clone();
-                let own = format!("{lang}/{name}");
-                let has = app.site.borrow().as_ref().is_some_and(|s| s.1.sources.contains_key(&own));
-                app.open_template(if has { own } else { name.clone() });
-            });
-            let _ = box_.append_child(&b);
-        }
+        self.show_offers(site.pages().into_iter().map(|n| (title(&n), n.clone(), Job::Page(n))).collect());
         self.search_pages();
     }
 
@@ -359,57 +351,50 @@ impl App {
             n += yes as usize;
         }
         self.show("no-pages", n == 0);
+        self.show_choice();
     }
 
-    fn open_template(self: &Rc<Self>, name: String) {
-        let Some((site, known)) = self.site.borrow().clone() else { return };
-        self.busy("Putting the page together…");
-        let app = self.clone();
-        spawn_local(async move {
-            let lang = app.lang.borrow().clone();
-            let lang = if lang.is_empty() { "en".to_string() } else { lang };
-            let (set, at) = match site.make(&known, &name, &lang, app.light.get()) {
-                Ok(x) => x,
-                Err(e) => {
-                    console::error_1(&e.as_str().into());
-                    app.say(&format!("Nudge couldn't put this page together ({e}). Open it in Chrome as a visitor and save it with Ctrl + S as “Webpage, Single File” instead."));
-                    return;
-                }
-            };
-            app.open_set(Rc::new(set), at).await;
-        });
+    /// This page in the language chosen now, when it has its own file for that.
+    pub fn in_language(&self, name: String) -> String {
+        let own = format!("{}/{name}", self.lang.borrow());
+        let has = self.site.borrow().as_ref().is_some_and(|s| s.1.sources.contains_key(&own));
+        if has { own } else { name }
     }
 
-    /// A template file without the rest of its website.
-    pub fn open_lone(self: &Rc<Self>, lone: Lone) {
-        let app = self.clone();
-        spawn_local(async move {
-            app.load_site().await;
-            let Some((site, known)) = app.site.borrow().clone() else {
-                app.say(&format!("“{}” is one part of your website; its CSS and Tailwind are in other folders. Press “Choose your website's folder” once, and this page opens by itself with everything. After that you can open any page directly.", files::name(&lone.name)));
-                *app.waiting.borrow_mut() = Some(lone);
-                let _ = app.el("choose-folder").focus();
-                return;
-            };
-            let Some(name) = which(&known, &lone) else {
-                app.say(&format!("“{}” is not in {}, the website folder Nudge knows. Choose the folder of the website it belongs to.", files::name(&lone.name), site.name));
-                *app.waiting.borrow_mut() = Some(lone);
-                return;
-            };
-            // The picked file may be newer than the copy of the website.
-            let mut fresh = Known { sources: known.sources.clone(), words: known.words.clone(), themes: known.themes, langs: known.langs.clone() };
-            fresh.sources.insert(name.clone(), lone.text);
-            let (own, plain) = Site::split(&name);
-            if let Some(l) = own {
-                *app.lang.borrow_mut() = l.into();
-            } else if known.sources.contains_key(&format!("{}/{plain}", app.lang.borrow())) {
-                *app.lang.borrow_mut() = "en".into();
-            } else if app.lang.borrow().is_empty() {
-                *app.lang.borrow_mut() = known.langs.first().cloned().unwrap_or("en".into());
-            }
-            *app.site.borrow_mut() = Some((site, Rc::new(fresh)));
-            app.open_template(name);
-        });
+    pub fn make_page(&self, name: &str) -> Result<(FileSet, usize), String> {
+        let (site, known) = self.site.borrow().clone().ok_or("the website's folder is not known")?;
+        let lang = self.lang.borrow().clone();
+        site.make(&known, name, if lang.is_empty() { "en" } else { &lang }, self.light.get())
+    }
+
+    /// A template file without the rest of its website: find it in the website that Nudge knows.
+    pub async fn find_lone(self: &Rc<Self>, lone: Lone) -> Option<String> {
+        let app = self;
+        app.load_site().await;
+        let Some((site, known)) = app.site.borrow().clone() else {
+            app.say(&format!("“{}” is one part of your website; its CSS and Tailwind are in other folders. Press “Choose your website's folder” once, and this page opens by itself with everything. After that you can open any page directly.", files::name(&lone.name)));
+            *app.waiting.borrow_mut() = Some(lone);
+            let _ = app.el("choose-folder").focus();
+            return None;
+        };
+        let Some(name) = which(&known, &lone) else {
+            app.say(&format!("“{}” is not in {}, the website folder Nudge knows. Choose the folder of the website it belongs to.", files::name(&lone.name), site.name));
+            *app.waiting.borrow_mut() = Some(lone);
+            return None;
+        };
+        // The picked file may be newer than the copy of the website.
+        let mut fresh = Known { sources: known.sources.clone(), words: known.words.clone(), themes: known.themes, langs: known.langs.clone() };
+        fresh.sources.insert(name.clone(), lone.text);
+        let (own, plain) = Site::split(&name);
+        if let Some(l) = own {
+            *app.lang.borrow_mut() = l.into();
+        } else if known.sources.contains_key(&format!("{}/{plain}", app.lang.borrow())) {
+            *app.lang.borrow_mut() = "en".into();
+        } else if app.lang.borrow().is_empty() {
+            *app.lang.borrow_mut() = known.langs.first().cloned().unwrap_or("en".into());
+        }
+        *app.site.borrow_mut() = Some((site, Rc::new(fresh)));
+        Some(name)
     }
 }
 

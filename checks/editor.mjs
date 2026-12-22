@@ -7,13 +7,13 @@ export async function open(folder, context) {
   if (folder) { await pick(t, folder); await sleep(400); if (await t.js("document.querySelectorAll('#pages button').length>1")) await t.js("[...document.querySelectorAll('#pages button')].find(b=>b.textContent.endsWith('shop.html')).click()"); }
   else await t.js("document.getElementById('try-sample').click()");
   await t.until(LOADED, "frames"); await sleep(400);
-  const prepare = () => t.js(`window.D=i=>document.querySelectorAll('.frame iframe')[i].contentDocument;
+  const prepare = () => t.js(`window.D=i=>document.querySelectorAll('.frame.on iframe')[i].contentDocument;
     window.Q=(s,i=0,n=0)=>D(i).querySelectorAll(s)[n];
-    window.B=(s,i=0,n=0)=>{const f=document.querySelectorAll('.frame')[i].getBoundingClientRect(),z=f.width/[1280,390][i],r=Q(s,i,n).getBoundingClientRect();return{x:f.x+r.x*z,y:f.y+r.y*z,w:r.width*z,h:r.height*z,z,rw:r.width,rh:r.height}};
+    window.B=(s,i=0,n=0)=>{const f=document.querySelectorAll('.frame.on')[i].getBoundingClientRect(),z=f.width/[1280,390][i],r=Q(s,i,n).getBoundingClientRect();return{x:f.x+r.x*z,y:f.y+r.y*z,w:r.width*z,h:r.height*z,z,rw:r.width,rh:r.height}};
     window.P=()=>{const p=document.getElementById('pick');if(p.hidden)return null;const r=p.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}};
     window.CLEAN=i=>{const c=D(i).body.cloneNode(true);return c.outerHTML}; window.START=[CLEAN(0),CLEAN(1)]`);
   await prepare();
-  const fresh = async () => { await t.js("D(0).old=1;document.getElementById('try-sample').click()"); await t.until("!document.querySelector('.frame iframe')?.contentDocument?.old && " + LOADED, "fresh page"); await sleep(60); await prepare(); };
+  const fresh = async () => { await t.js("D(0).old=1;document.getElementById('try-sample').click()"); await t.until("!document.querySelector('.frame.on iframe')?.contentDocument?.old && " + LOADED, "fresh page"); await sleep(60); await prepare(); };
   const json = async e => JSON.parse(await t.js(`JSON.stringify(${e})`));
   const mouse = (type, x, y, o = {}) => t.s("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" && !o.buttons ? "none" : "left", ...o });
   const click = async (x, y, modifiers = 0, clickCount = 1) => { await mouse("mouseMoved", x, y); for (let c = 1; c <= clickCount; c++) { await mouse("mousePressed", x, y, { clickCount: c, modifiers }); await mouse("mouseReleased", x, y, { clickCount: c, modifiers }); } };

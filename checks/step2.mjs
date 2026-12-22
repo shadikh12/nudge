@@ -41,7 +41,7 @@ await run({
     await t.click(...await t.mid("h1", 1)); check("items on the phone can be selected", await t.picked(".hero", 1));
     const im = await t.box(".card img", 0, 1); await t.click(im.x + im.w / 2, im.y + 20, CTRL); check("Ctrl + click selects the smallest part", await t.picked(".card img", 0, 1));
     await t.esc(); check("Esc clears the selection", await t.json("P()===null"));
-    await t.click(...h1); const f = await t.json("document.querySelectorAll('.frame')[1].getBoundingClientRect()"); await t.click(f.right + 6, 450); check("a click on the empty canvas clears the selection", await t.json("P()===null"));
+    await t.click(...h1); const f = await t.json("document.querySelectorAll('.frame.on')[1].getBoundingClientRect()"); await t.click(f.right + 6, 450); check("a click on the empty canvas clears the selection", await t.json("P()===null"));
     check("selecting changes nothing on the page", await t.original(0) && await t.original(1)); check("select: no errors", !t.log.length, t.log.join());
   },
   async move() {
@@ -71,7 +71,7 @@ await run({
     await t.js("document.getElementById('fit').click()"); await t.show(".card", 0, 1); await t.click(...await t.mid("h3", 0, 1), CTRL); await t.js("document.getElementById('go-out').click()"); const z1 = await t.box(".card", 0, 1); await t.drag(...await t.mid("h3", 0, 1), 60, 40, ALT); const z2 = await t.box(".card", 0, 1);
     check("moving works when zoomed out", near(z2.x - z1.x, 60) && near(z2.y - z1.y, 40), JSON.stringify([z1, z2])); for (let k = 0; k < 9; k++) await t.js("document.getElementById('zoom-out').click()"); await t.show(".card img", 0, 2); await t.deep(".card img", 0, 2); const y1 = await t.box(".card img", 0, 2); await t.drag(...await t.mid(".card img", 0, 2), 15, 10, ALT); const y2 = await t.box(".card img", 0, 2);
     check("tiny items can still be grabbed and moved", y1.w < 28 && near(y2.x - y1.x, 15) && near(y2.w, y1.w, .1), JSON.stringify([y1, y2])); check("move: no errors", !t.log.length, t.log.join());
-    await t.until("document.getElementById('saved').textContent.startsWith('Saved')", "saving"); const LOOK = String.raw`[0,1].map(i=>document.querySelectorAll('.frame iframe')[i].contentDocument.body.outerHTML.replace(/blob:[^\s"')&]+/g,'')).join().replace(/style="([^"]*)"/g,(m,v)=>v.split(';').map(x=>x.trim()).sort().join(';'))`, mine = await t.js(LOOK); await t.s("Page.reload"); await sleep(300); await t.until(LOADED, "page after reload"); await sleep(500);
+    await t.until("document.getElementById('saved').textContent.startsWith('Saved')", "saving"); const LOOK = String.raw`[0,1].map(i=>document.querySelectorAll('.frame.on iframe')[i].contentDocument.body.outerHTML.replace(/blob:[^\s"')&]+/g,'')).join().replace(/style="([^"]*)"/g,(m,v)=>v.split(';').map(x=>x.trim()).sort().join(';'))`, mine = await t.js(LOOK); await t.s("Page.reload"); await sleep(300); await t.until(LOADED, "page after reload"); await sleep(500);
     check("after a reload the page and the changes are back", mine.includes("translate") && (await t.js(LOOK)) === mine);
   },
   resize1: () => resize([[".button", 0], [".hero-text", 0], ["h1", 0], [".logo", 0]]),

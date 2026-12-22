@@ -201,8 +201,7 @@ impl App {
         let n = self.entries().len();
         let notes = self.changes.borrow().comments.len();
         self.count.set(n + notes);
-        self.el("count").set_text_content(Some(&(n + notes).to_string()));
-        self.show("count", n + notes > 0);
+        self.show_marks();
     }
 
     fn screens_text(&self, s: &[usize]) -> String {
@@ -346,15 +345,17 @@ impl App {
         self.click("export-close", |a| a.show("export", false));
         self.click("export-copy", |a| a.copy_text());
         self.click("export-json", |a| {
-            let name = format!("{}-changes.json", a.file_stem());
-            a.download(&name, a.export().1.write(true).as_bytes(), "application/json");
+            let name = if a.changed_pages().len() > 1 { "website-changes.json".into() } else { format!("{}-changes.json", a.changed_stem()) };
+            a.download(&name, a.export_all().1.write(true).as_bytes(), "application/json");
             a.el("export-status").set_text_content(Some(&format!("Saved {name} in your downloads folder.")));
         });
         self.click("export-pictures", |a| {
-            let names = a.new_pictures();
-            for p in a.pics.borrow().iter().filter(|p| names.contains(&p.name)) {
-                a.download(&p.name, &p.data, &p.mime);
-            }
+            a.each_changed(|| {
+                let names = a.new_pictures();
+                for p in a.pics.borrow().iter().filter(|p| names.contains(&p.name)) {
+                    a.download(&p.name, &p.data, &p.mime);
+                }
+            });
             a.el("export-status").set_text_content(Some("Saved the new pictures in your downloads folder. Put them in your website's project."));
         });
         for (id, screen) in [("png-computer", 0), ("png-phone", 1)] {
@@ -379,6 +380,13 @@ impl App {
         }
     }
 
+    /// The name of the one page that was changed.
+    fn changed_stem(&self) -> String {
+        let mut name = self.file_stem();
+        self.each_changed(|| name = self.file_stem());
+        name
+    }
+
     fn file_stem(&self) -> String {
         let file = self.page.borrow().as_ref().map_or("page".into(), |p| p.file.clone());
         let name = crate::files::name(&file);
@@ -389,18 +397,26 @@ impl App {
         self.stop_typing();
         self.close_note(true);
         self.set_tool(None);
-        let (text, _) = self.export();
-        let n = self.count.get();
+        let (text, _) = self.export_all();
+        let n = self.total();
+        let pages = self.changed_pages().len();
+        let where_ = if pages > 1 { format!(" on {pages} pages") } else { String::new() };
         self.el("export-title").set_text_content(Some(&match n {
             0 => "You haven't changed anything yet".to_string(),
             1 => "1 change for Claude".into(),
-            n => format!("{n} changes for Claude"),
+            n => format!("{n} changes for Claude{where_}"),
         }));
         self.el("export-text").set_text_content(Some(&text));
         for id in ["export-text", "export-how", "export-copy", "export-json"] {
             self.show(id, n > 0);
         }
-        self.show("export-pictures", !self.new_pictures().is_empty());
+        let mut pictures = false;
+        self.each_changed(|| pictures |= !self.new_pictures().is_empty());
+        self.show("export-pictures", pictures);
+        let open = self.open.borrow();
+        let of = if open.len() > 1 { format!("“\u{2068}{}\u{2069}”", open[self.current.get()].name) } else { "the page".into() };
+        drop(open);
+        self.el("png-title").set_text_content(Some(&format!("Save a picture of {of} (PNG)")));
         self.el("export-status").set_text_content(None);
         self.show("export", true);
         if n > 0 {

@@ -22,7 +22,7 @@
 <body>
 <header>
   <strong>Nudge</strong>
-  <button id="open"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 16V4.5h5l2 2.5h8v9z"/></svg>Open page</button>
+  <button id="open"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 16V4.5h5l2 2.5h8v9z"/></svg>Open pages</button>
   <span id="page-name" dir="auto"></span>
   <button id="missing-button" class="note" hidden></button>
   <button class="theme" title="Changes Nudge's own colours, not your page"><span class="to-dark"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12A7 7 0 0 1 8 3.5a7 7 0 1 0 8.5 8.5z"/></svg><span>Dark mode</span></span><span class="to-light"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4"/></svg><span>Light mode</span></span></button>
@@ -35,7 +35,11 @@
   </div>
 </header>
 
-<aside id="layers" class="working-only" aria-label="Layers">
+<aside id="layers" class="working-only" aria-label="Pages and layers">
+  <div id="open-pages" hidden>
+    <div class="head"><h2 id="open-title"></h2><button id="close-all" title="Your changes stay saved">Close all</button></div>
+    <div id="open-list"></div>
+  </div>
   <div class="head"><h2>Layers</h2><span id="layers-screen"></span></div>
   <div id="layer-list" role="tree" aria-label="Everything on the page"><div id="row-line" hidden></div></div>
   <div class="actions" role="group" aria-label="Selected layer">
@@ -156,11 +160,11 @@
 <section id="start">
   <div class="card">
     <button class="theme" title="Changes Nudge's own colours, not your page"><span class="to-dark"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12A7 7 0 0 1 8 3.5a7 7 0 1 0 8.5 8.5z"/></svg><span>Dark mode</span></span><span class="to-light"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4"/></svg><span>Light mode</span></span></button>
-    <h1>Open a page from your website</h1>
+    <h1>Open pages from your website</h1>
     <p class="lead">Choose the folder of your whole website once. Nudge finds its pages and connects their CSS, Tailwind, fonts and pictures by itself.</p>
     <div class="row">
       <button id="choose-folder" class="main">Choose your website's folder</button>
-      <button id="choose-files">Choose one file</button>
+      <button id="choose-files">Choose saved pages</button>
       <button id="try-sample">Try a sample page</button>
       <button id="close-start" hidden>Cancel</button>
     </div>
@@ -170,7 +174,7 @@
       <ol>
         <li>Open the page in Chrome, as a visitor sees it, and press <kbd>Ctrl</kbd> + <kbd>S</kbd>.</li>
         <li>At “Save as type” choose <b>Webpage, Single File</b>. It keeps the CSS and pictures inside.</li>
-        <li>Press “Choose one file” here and choose it, or drag it onto this window.</li>
+        <li>Press “Choose saved pages” here and choose it, or drag it onto this window. You can choose several at once.</li>
       </ol>
       <p class="small">Saved it as “Webpage, Complete”? Then choose the folder that holds both the page and its “_files” folder.</p>
     </details>
@@ -182,6 +186,7 @@
         <div id="page-theme" class="pair" role="group" aria-label="Colours"></div>
         <input id="page-search" type="search" placeholder="Find a page" aria-label="Find a page">
       </div>
+      <div id="open-many"><button id="open-all"></button><button id="open-ticked" disabled></button><p class="small">Press a page to open only that one, or tick several.</p></div>
       <div id="pages"></div>
       <p id="no-pages" class="small" hidden>No page has that name.</p>
       <div class="again"><p id="site-when" class="small"></p><button id="site-again" hidden>Read the folder again</button></div>
@@ -203,7 +208,7 @@
       <button id="export-pictures">Save the new pictures</button>
     </div>
     <p id="export-how" class="small">Paste the text in Claude, in the chat of your website's project. For many changes, also attach the JSON file: it has the same list with every detail.</p>
-    <h2>Save a picture of the page (PNG)</h2>
+    <h2 id="png-title">Save a picture of the page (PNG)</h2>
     <div class="row">
       <button id="png-computer">Computer screen</button>
       <button id="png-phone">Phone screen</button>
@@ -211,6 +216,7 @@
     </div>
   </div>
 </section>
+<div id="loading" hidden><div class="card"><p id="loading-text" role="status"></p><progress id="loading-bar" aria-label="Opening pages"></progress><button id="loading-stop">Stop</button></div></div>
 <div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-again">Start again from the original</button><button id="toast-close">OK</button></div>
 <div id="drop" aria-hidden="true">Drop the page to open it</div>
 <input id="folder" type="file" webkitdirectory multiple tabindex="-1" aria-hidden="true">

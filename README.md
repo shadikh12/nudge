@@ -10,19 +10,27 @@ Nudge is one file that opens in Chrome. There is nothing to install and no accou
 
 1. Open [nudge.html](nudge.html) here on GitHub and press the **Download raw file** button.
 2. Double-click the downloaded file. If it opens in another browser, open it with Chrome.
-3. Press **Try a sample page** to look around, or open your own page.
+3. Press **Try a sample page** to look around, or open your own pages.
 
-## Open your own page
+## Open your own pages
 
 | Your website | What to do |
 |---|---|
-| Flask, with `templates` and `static` folders | Press **Choose your website's folder**, then pick a page |
-| Plain HTML and CSS | Press **Choose your website's folder** |
-| Anything else (React, Next.js, Vue, WordPress, Shopify…) | Open the page in Chrome, press **Ctrl + S**, choose **Webpage, Single File**, then open that file with **Choose one file** |
+| Flask, with `templates` and `static` folders | Press **Choose your website's folder**, then open one page, some or all of them |
+| Plain HTML and CSS | Press **Choose your website's folder**, then open one page, some or all of them |
+| Anything else (React, Next.js, Vue, WordPress, Shopify…) | Open the page in Chrome, press **Ctrl + S**, choose **Webpage, Single File**, then open that file with **Choose saved pages**. You can choose several files at once |
 
 Django templates may open too, but this has not been tested and some pages can look incomplete.
 
 Chrome asks if you want to "upload" the folder. That is only its wording: the files stay on your computer.
+
+## Work on several pages
+
+- **Open all pages** opens everything. Or tick the pages you want and press **Open the ticked pages**. To add more later, press **Open pages**.
+- All pages stand next to each other. Click one to work on it, or press its name in the **Pages** list on the left.
+- **Show everything** shows all pages at once.
+- Every page has its own undo. Closing a page keeps your changes saved.
+- **Copy changes for Claude** makes one list for all open pages that you changed.
 
 ## Change it
 

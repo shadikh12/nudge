@@ -4,27 +4,32 @@ use crate::css::Viewport;
 use crate::add::{Pic, Tool};
 use crate::changes::{Changes, Comment};
 use crate::edit::{Act, Pick, Typing};
-use crate::import::{is_single, FileSet, Missing, Page, Source, OWN};
+use crate::import::{FileSet, Missing, Page, Source, OWN};
+use crate::pages::{columns, Batch, Job, Slot};
 use crate::json::Json;
 use crate::layers::Row;
 use crate::snap::Guide;
 use crate::site::{Known, Lone, Site};
 use crate::state::History;
 use crate::{sample, view::View};
-use js_sys::{futures::spawn_local, Reflect};
+use js_sys::Reflect;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::*;
 
 const GAP: f64 = 120.0;
+/// Between two pages, next to each other and above each other.
+const PAGE_GAP: f64 = 360.0;
+const ROW_GAP: f64 = 560.0;
 pub const SCREENS: [(&str, Viewport); 2] =
     [("Computer", Viewport { w: 1280.0, h: 800.0 }), ("Phone", Viewport { w: 390.0, h: 844.0 })];
 
 pub struct Frame {
     pub vp: Viewport,
     pub x: Cell<f64>,
+    pub y: Cell<f64>,
     pub height: Cell<f64>,
     holder: HtmlElement,
     label: HtmlElement,
@@ -35,6 +40,19 @@ pub struct Frame {
     pub gaps: RefCell<HashMap<u32, Vec<Vec<Node>>>>,
 }
 
+impl Frame {
+    /// Is this point of the canvas on this screen?
+    pub fn holds(&self, x: f64, y: f64) -> bool {
+        let (x, y) = (x - self.x.get(), y - self.y.get());
+        x >= 0.0 && x < self.vp.w && y >= 0.0 && y < self.height.get()
+    }
+
+    pub fn remove(&self) {
+        self.holder.remove();
+        self.label.remove();
+    }
+}
+
 pub struct App {
     me: Weak<App>,
     pub doc: Document,
@@ -43,12 +61,29 @@ pub struct App {
     pub view: Cell<View>,
     /// True until the person moves the canvas, so resizing the window can fit it again.
     fitted: Cell<bool>,
+    /// It was fitted to all pages, not only to the current one.
+    whole: Cell<bool>,
+    /// Every open page, in order. The current one is empty here: it lives in the fields below.
+    pub open: RefCell<Vec<Slot>>,
+    pub current: Cell<usize>,
+    /// Where each page is on the canvas: x, y, width, height.
+    areas: RefCell<Vec<[f64; 4]>>,
+    pub queue: RefCell<VecDeque<Batch>>,
+    pub running: Cell<bool>,
+    /// A list of pages is being opened.
+    pub many: Cell<bool>,
+    pub stop: Cell<bool>,
+    /// How many of them had earlier changes.
+    pub back: Cell<usize>,
+    /// The pages in the list to choose from.
+    pub offers: RefCell<Vec<Job>>,
+    /// Changes of pages that were put aside, still being written.
+    pub writing: Cell<u32>,
     pub frames: RefCell<Vec<Frame>>,
     /// The untouched page, shown next to each screen by "Before / after".
-    originals: RefCell<Vec<Frame>>,
-    comparing: Cell<bool>,
+    pub originals: RefCell<Vec<Frame>>,
+    pub comparing: Cell<bool>,
     pub page: RefCell<Option<Page>>,
-    pub files: RefCell<Option<Rc<FileSet>>>,
     pub pick: Cell<Option<Pick>>,
     pub hover: Cell<Option<Pick>>,
     pub act: RefCell<Act>,
@@ -58,7 +93,7 @@ pub struct App {
     pub history: RefCell<History>,
     /// Saved work, waiting until both screens are loaded.
     pending: RefCell<Option<Json>>,
-    ready: Cell<usize>,
+    pub ready: Cell<usize>,
     /// The last number given to a new item.
     pub next: Cell<u32>,
     /// The screen the layers list is about.
@@ -99,6 +134,8 @@ pub fn on<E: JsCast + 'static>(target: &EventTarget, name: &str, f: impl FnMut(E
 }
 
 pub fn start() {
+    // If something goes wrong inside Nudge, say where.
+    std::panic::set_hook(Box::new(|p| console::error_1(&p.to_string().into())));
     let doc = window().unwrap().document().unwrap();
     let get = |id: &str| doc.get_element_by_id(id).unwrap().unchecked_into::<HtmlElement>();
     let app = Rc::new_cyclic(|me| App {
@@ -108,11 +145,21 @@ pub fn start() {
         doc: doc.clone(),
         view: Cell::new(View { x: 0.0, y: 0.0, zoom: 1.0 }),
         fitted: Cell::new(true),
+        whole: Cell::new(true),
+        open: RefCell::default(),
+        current: Cell::new(0),
+        areas: RefCell::default(),
+        queue: RefCell::default(),
+        running: Cell::new(false),
+        many: Cell::new(false),
+        stop: Cell::new(false),
+        back: Cell::new(0),
+        offers: RefCell::default(),
+        writing: Cell::new(0),
         frames: RefCell::default(),
         originals: RefCell::default(),
         comparing: Cell::new(false),
         page: RefCell::default(),
-        files: RefCell::default(),
         pick: Cell::new(None),
         hover: Cell::new(None),
         act: RefCell::default(),
@@ -149,6 +196,7 @@ pub fn start() {
     app.connect_panel();
     app.connect_add();
     app.connect_export();
+    app.connect_pages();
     app.open_last();
 }
 
@@ -273,7 +321,7 @@ impl App {
                     return;
                 }
             }
-            if start_open || open("export") || app.page.borrow().is_none() {
+            if start_open || open("export") || open("loading") || app.page.borrow().is_none() {
                 return;
             }
             let tag = e.target().and_then(|t| t.dyn_into::<Element>().ok()).map_or(String::new(), |t| t.local_name());
@@ -327,7 +375,7 @@ impl App {
         // Chrome asks before closing only while the last change is still being saved.
         let app = self.clone();
         on::<Event>(&window().unwrap(), "beforeunload", move |e| {
-            if app.unsaved.get() != 0 || app.typing.borrow().is_some() || app.note.borrow().is_some() {
+            if app.unsaved.get() != 0 || app.writing.get() != 0 || app.typing.borrow().is_some() || app.note.borrow().is_some() {
                 e.prevent_default();
             }
         });
@@ -350,6 +398,10 @@ impl App {
             }
             app.close_note(true);
             e.prevent_default();
+            if e.button() == 0 && !app.space.get() {
+                let (px, py) = app.point(&e);
+                app.step_onto(px, py);
+            }
             let _ = app.stage.focus();
             let _ = app.stage.set_pointer_capture(e.pointer_id());
             app.press(&e);
@@ -399,7 +451,7 @@ impl App {
         let app = self.clone();
         on::<Event>(&window().unwrap(), "resize", move |_| {
             if app.fitted.get() {
-                app.fit();
+                app.look();
             } else {
                 app.draw();
             }
@@ -499,9 +551,7 @@ impl App {
     }
 
     fn content_size(&self) -> (f64, f64) {
-        let size = |(w, h), f: &Frame| (f64::max(w, f.x.get() + f.vp.w), f64::max(h, f.height.get()));
-        let mine = self.frames.borrow().iter().fold((1.0, 1.0), size);
-        if self.comparing.get() { self.originals.borrow().iter().fold(mine, size) } else { mine }
+        self.areas.borrow().iter().fold((1.0, 1.0), |(w, h), a| (f64::max(w, a[0] + a[2]), f64::max(h, a[1] + a[3])))
     }
 
     fn zoom_middle(&self, zoom: f64) {
@@ -512,7 +562,23 @@ impl App {
     pub fn fit(&self) {
         self.view.set(View::fit(self.stage_size().0, self.content_size().0));
         self.fitted.set(true);
+        self.whole.set(true);
         self.draw();
+    }
+
+    /// Show the current page, as wide as the window allows.
+    pub fn focus_page(&self) {
+        let Some([x, y, w, _]) = self.areas.borrow().get(self.current.get()).copied() else { return };
+        let v = View::fit(self.stage_size().0, w);
+        self.view.set(View { x: v.x - x * v.zoom, y: v.y - y * v.zoom, ..v });
+        self.fitted.set(true);
+        self.whole.set(false);
+        self.draw();
+    }
+
+    /// Look again at what was shown: everything, or the current page.
+    pub fn look(&self) {
+        if self.whole.get() { self.fit() } else { self.focus_page() }
     }
 
     pub fn move_to(&self, v: View) {
@@ -527,14 +593,23 @@ impl App {
         let _ = style.set_property("transform", &format!("translate({}px,{}px) scale({})", v.x, v.y, v.zoom));
         let _ = style.set_property("--line", &format!("{}px", 1.0 / v.zoom));
         self.el("zoom-real").set_text_content(Some(&format!("{}%", (v.zoom * 100.0).round())));
-        let (mine, others) = (self.frames.borrow(), self.originals.borrow());
-        for f in mine.iter().chain(others.iter()) {
-            // Labels stay the same size on screen at every zoom.
-            let s = f.label.style();
-            let _ = s.set_property("transform", &format!("translate({}px,{}px)", v.x + f.x.get() * v.zoom, v.y - 28.0));
-            let _ = s.set_property("max-width", &format!("{}px", (f.vp.w * v.zoom).max(56.0)));
+        let n = self.open.borrow().len();
+        for i in 0..n {
+            // Far away there is only room for the name of the page.
+            let width = self.areas.borrow().get(i).map_or(0.0, |a| a[2] * v.zoom);
+            let far = n > 1 && width < 480.0;
+            self.with_frames(i, |mine, others, on| {
+                let first = if on { others.first() } else { mine.first() };
+                for f in mine.iter().chain(others) {
+                    let first = first.is_some_and(|x| x.label == f.label);
+                    // Labels stay the same size on screen at every zoom.
+                    let s = f.label.style();
+                    let _ = s.set_property("transform", &format!("translate({}px,{}px)", v.x + f.x.get() * v.zoom, v.y + f.y.get() * v.zoom - 28.0));
+                    let _ = s.set_property("max-width", &format!("{}px", if far { width } else { (f.vp.w * v.zoom).max(56.0) }));
+                    let _ = s.set_property("visibility", if far && !first { "hidden" } else { "visible" });
+                }
+            });
         }
-        drop((mine, others));
         self.draw_marks();
         self.move_pins();
     }
@@ -557,72 +632,32 @@ impl App {
         }
         let set = Rc::new(FileSet::new(list));
         let pages = set.pages();
-        *self.files.borrow_mut() = Some(set.clone());
-        let box_ = self.el("pages");
-        box_.set_text_content(None);
         self.show("choose-page", pages.len() > 1);
         self.show("page-options", false);
         self.show("site-again", false);
+        self.show("no-pages", false);
         self.el("site-when").set_text_content(None);
-        self.el("pages-title").set_text_content(Some("This folder has several pages. Which one?"));
+        self.el("pages-title").set_text_content(Some("There are several pages in there"));
         match pages[..] {
             [] => self.say("There is no web page (.html file) in there. Choose the folder where you saved the page."),
-            [one] => self.open(one),
+            [one] => self.open_jobs(Batch { jobs: vec![Job::File(set, one)], front: None }),
             _ => {
                 self.show("message", false);
                 self.show("start", true);
-                for &i in &pages {
-                    let b: HtmlElement = self.doc.create_element("button").unwrap().unchecked_into();
-                    b.set_text_content(Some(&set.paths[i]));
-                    let _ = b.set_attribute("dir", "auto");
-                    let app = self.clone();
-                    on::<Event>(&b, "click", move |_| app.open(i));
-                    let _ = box_.append_child(&b);
-                }
-                if let Some(Ok(first)) = box_.first_element_child().map(|e| e.dyn_into::<HtmlElement>()) {
-                    let _ = first.focus();
-                }
+                self.show_offers(pages.iter().map(|&i| (set.paths[i].clone(), String::new(), Job::File(set.clone(), i))).collect());
+                self.el("choose-page").scroll_into_view();
+                let _ = self.el("open-all").focus();
             }
         }
     }
 
-    fn open(self: &Rc<Self>, which: usize) {
-        let Some(set) = self.files.borrow().clone() else { return };
-        self.busy("Opening the page…");
-        let app = self.clone();
-        spawn_local(async move {
-            let work = async {
-                let (set, which) = if is_single(&set.paths[which]) { (Rc::new(set.unpack(which).await?), 0) } else { (set, which) };
-                let lone = if set.is_template(which).await? { Some(Lone { name: set.paths[which].clone(), text: set.text(which).await? }) } else { None };
-                Ok::<_, JsValue>((set, which, lone))
-            };
-            match work.await {
-                Ok((_, _, Some(lone))) => app.open_lone(lone),
-                Ok((set, which, None)) => app.open_set(set, which).await,
-                Err(e) => {
-                    console::error_1(&e);
-                    app.say("Nudge couldn't open this page. Save it again in Chrome as “Webpage, Single File” and retry.");
-                }
-            }
-        });
-    }
-
-    pub async fn open_set(&self, set: Rc<FileSet>, which: usize) {
-        let work = async {
-            // The old page must be saved with its own files first.
-            self.save_now().await;
-            *self.files.borrow_mut() = Some(set.clone());
-            let page = Page::open(set, which).await?;
-            let no_style = page.missing.iter().any(|m| matches!(m, Missing::Style(_)));
-            self.show_with_earlier(page, true).await?;
-            // A page without its CSS looks broken, so say why right away.
-            self.show("missing", no_style);
-            Ok(())
-        };
-        if let Err::<(), JsValue>(e) = work.await {
-            console::error_1(&e);
-            self.say("Nudge couldn't open this page. Save it again in Chrome as “Webpage, Single File” and retry.");
-        }
+    pub async fn open_set(&self, set: Rc<FileSet>, which: usize) -> Result<(), JsValue> {
+        let page = Page::open(set, which).await?;
+        let no_style = page.missing.iter().any(|m| matches!(m, Missing::Style(_)));
+        self.show_with_earlier(page, true).await?;
+        // A page without its CSS looks broken, so say why right away.
+        self.show("missing", no_style && !self.many.get());
+        Ok(())
     }
 
     /// Show a page together with earlier work on it. "chosen" means the person just picked its files.
@@ -632,19 +667,19 @@ impl App {
         // The sample page always starts fresh.
         let sample = page.file.starts_with("sample/");
         let earlier = if sample && chosen { None } else { self.earlier(&page).await.unwrap_or(None) };
-        if earlier.is_none() {
-            self.pics.borrow_mut().clear();
-        }
-        let back = earlier.as_ref().and_then(Changes::from_json).is_some_and(|c| c != Changes::default());
+        let back = earlier.as_ref().and_then(|e| Changes::from_json(&e.0)).is_some_and(|c| c != Changes::default());
         self.show_page(page, earlier)?;
+        self.settled().await;
         if chosen {
-            self.keep_page();
             if sample {
                 self.save_soon();
             }
-            if back {
+            if back && self.many.get() {
+                self.back.set(self.back.get() + 1);
+            } else if back {
                 self.toast("Your earlier changes to this page are back.", true);
             }
+            self.keep_page().await;
         }
         Ok(())
     }
@@ -665,7 +700,7 @@ impl App {
         let label: HtmlElement = self.doc.create_element("div")?.unchecked_into();
         label.set_class_name("label");
         holder.append_child(&iframe)?;
-        Ok(Frame { vp, x: Cell::new(0.0), height: Cell::new(vp.h), holder, label, iframe, shelf: RefCell::default(), gaps: RefCell::default() })
+        Ok(Frame { vp, x: Cell::new(0.0), y: Cell::new(0.0), height: Cell::new(vp.h), holder, label, iframe, shelf: RefCell::default(), gaps: RefCell::default() })
     }
 
     fn add_frame(&self, f: &Frame) -> Result<(), JsValue> {
@@ -675,29 +710,54 @@ impl App {
     }
 
     /// Put the screens next to each other, each with its original beside it when comparing.
-    fn lay_out(&self) {
-        let (mine, others) = (self.frames.borrow(), self.originals.borrow());
-        let on = self.comparing.get();
-        let mut x = 0.0;
-        for (i, (name, vp)) in SCREENS.into_iter().enumerate() {
-            let put = |f: &Frame, x: f64, what: &str| {
-                f.x.set(x);
-                let _ = f.holder.style().set_property("left", &format!("{x}px"));
-                f.label.set_text_content(Some(&format!("{name} · {}{what}", vp.w)));
-            };
-            if let Some(o) = others.get(i) {
-                o.holder.set_hidden(!on);
-                o.label.set_hidden(!on);
-                if on {
-                    put(o, x, " · before");
-                    x += vp.w + GAP / 2.0;
+    /// Several pages stand in rows.
+    pub fn lay_out(&self) {
+        let n = self.open.borrow().len();
+        let mut areas = vec![];
+        let (mut left, mut top, mut tallest) = (0.0, 0.0, 0.0);
+        for p in 0..n {
+            if p > 0 && p % columns(n) == 0 {
+                (left, top, tallest) = (0.0, top + tallest + ROW_GAP, 0.0);
+            }
+            let mine = p == self.current.get();
+            let name = if n > 1 { format!("\u{2068}{}\u{2069} · ", self.open.borrow()[p].name) } else { String::new() };
+            let place = |frames: &[Frame], others: &[Frame], on: bool| {
+                let (mut x, mut h) = (left, 0.0);
+                for (i, (screen, vp)) in SCREENS.into_iter().enumerate() {
+                    let mut put = |f: &Frame, x: f64, what: &str| {
+                        f.x.set(x);
+                        f.y.set(top);
+                        h = f64::max(h, f.height.get());
+                        let _ = f.holder.style().set_property("left", &format!("{x}px"));
+                        let _ = f.holder.style().set_property("top", &format!("{top}px"));
+                        let text = format!("{}{screen} · {}{what}", if i == 0 { &name } else { "" }, vp.w);
+                        if f.label.text_content().as_ref() != Some(&text) {
+                            f.label.set_text_content(Some(&text));
+                        }
+                        let _ = f.label.class_list().toggle_with_force("on", mine && n > 1);
+                        let _ = f.holder.class_list().toggle_with_force("on", mine);
+                    };
+                    if let Some(o) = others.get(i) {
+                        o.holder.set_hidden(!on);
+                        o.label.set_hidden(!on);
+                        if on {
+                            put(o, x, " · before");
+                            x += vp.w + GAP / 2.0;
+                        }
+                    }
+                    if let Some(f) = frames.get(i) {
+                        put(f, x, if on { " · after" } else { "" });
+                        x += vp.w + GAP;
+                    }
                 }
-            }
-            if let Some(f) = mine.get(i) {
-                put(f, x, if on { " · after" } else { "" });
-                x += vp.w + GAP;
-            }
+                (x - GAP - left, h)
+            };
+            let (w, h) = self.with_frames(p, place).unwrap_or_default();
+            areas.push([left, top, w, h]);
+            left += w + PAGE_GAP;
+            tallest = f64::max(tallest, h);
         }
+        *self.areas.borrow_mut() = areas;
     }
 
     /// Show the original page next to the changed one, or stop showing it.
@@ -707,12 +767,14 @@ impl App {
         }
         self.stop_typing();
         if on && self.originals.borrow().is_empty() {
-            for (i, s) in SCREENS.into_iter().enumerate() {
+            for s in SCREENS {
                 let html = self.page.borrow().as_ref().unwrap().html(s.1);
                 let Ok(f) = html.and_then(|h| self.make_frame(s, &h)) else { return };
-                let app = self.rc();
+                let (app, frame) = (self.rc(), f.iframe.clone());
                 on_event(&f.iframe, "load", move || {
-                    app.originals.borrow().get(i).iter().for_each(|f| fit_frame(f));
+                    if let Some(d) = frame.content_document() {
+                        app.measure_page(&d);
+                    }
                     app.draw();
                 });
                 let _ = self.add_frame(&f);
@@ -722,12 +784,16 @@ impl App {
         self.comparing.set(on);
         let _ = self.el("compare").set_attribute("aria-pressed", if on { "true" } else { "false" });
         self.lay_out();
-        self.fit();
+        self.focus_page();
     }
 
-    fn show_page(&self, page: Page, earlier: Option<Json>) -> Result<(), JsValue> {
+    fn show_page(&self, page: Page, earlier: Option<(Json, Vec<Pic>)>) -> Result<(), JsValue> {
         // Prepare both screens first, so a problem leaves the old page in place.
         let frames = SCREENS.iter().map(|s| self.make_frame(*s, &page.html(s.1)?)).collect::<Result<Vec<_>, _>>()?;
+        self.place_for(&page);
+        let (earlier, pics) = earlier.map_or((None, vec![]), |e| (Some(e.0), e.1));
+        *self.pics.borrow_mut() = pics;
+        self.unsaved.set(0);
         *self.typing.borrow_mut() = None;
         *self.note.borrow_mut() = None;
         self.show("note", false);
@@ -742,9 +808,9 @@ impl App {
         self.comparing.set(false);
         let _ = self.el("compare").set_attribute("aria-pressed", "false");
         for f in self.frames.borrow_mut().drain(..).chain(self.originals.borrow_mut().drain(..)) {
-            f.holder.remove();
-            f.label.remove();
+            f.remove();
         }
+        self.count.set(0);
         self.next.set(page.last_id());
         let name = if page.title.trim().is_empty() { page.file.clone() } else { page.title.clone() };
         self.el("page-name").set_text_content(Some(name.trim()));
@@ -756,6 +822,7 @@ impl App {
             on_event(&f.iframe, "load", move || {
                 app.connect_page(i);
                 app.measure(i);
+                app.lay_out();
                 app.ready.set(app.ready.get() + 1);
                 if app.ready.get() == SCREENS.len() {
                     app.start_work();
@@ -766,11 +833,12 @@ impl App {
             self.frames.borrow_mut().push(f);
         }
         self.lay_out();
+        self.show_open();
         for (id, on) in [("message", false), ("start", false), ("choose-page", false), ("export", false), ("toast", false), ("close-start", true), ("work", true)] {
             self.show(id, on);
         }
         let _ = self.doc.body().unwrap().class_list().add_1("working");
-        self.fit();
+        if self.many.get() { self.fit() } else { self.focus_page() }
         Ok(())
     }
 
@@ -782,6 +850,8 @@ impl App {
             self.apply(c.clone());
             *self.history.borrow_mut() = History::starting_with(c);
             self.el("saved").set_text_content(Some("Saved on this computer"));
+        } else {
+            self.el("saved").set_text_content(None);
         }
         self.refit();
         self.refresh();
@@ -790,6 +860,16 @@ impl App {
 
     pub fn measure(&self, i: usize) {
         self.frames.borrow().get(i).iter().for_each(|f| fit_frame(f));
+    }
+
+    /// One screen of any open page, also when it is not the current one.
+    pub fn measure_page(&self, doc: &Document) {
+        for i in 0..self.open.borrow().len() {
+            self.with_frames(i, |mine, others, _| {
+                mine.iter().chain(others).filter(|f| f.iframe.content_document().as_ref() == Some(doc)).for_each(fit_frame);
+            });
+        }
+        self.lay_out();
     }
 
     /// While typing, only ever make the frame taller, so nothing jumps.
@@ -803,7 +883,7 @@ impl App {
         root.set_scroll_top(0);
     }
 
-    fn list_missing(&self, missing: &[Missing]) -> Result<(), JsValue> {
+    pub fn list_missing(&self, missing: &[Missing]) -> Result<(), JsValue> {
         let list = self.el("missing-list");
         list.set_text_content(None);
         let mut words = vec![];

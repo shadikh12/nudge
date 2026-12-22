@@ -46,7 +46,7 @@ export async function tab(url, w = 2000, h = 900, context) {
   const shot = async name => { if (shots) writeFileSync(join(shots, name + ".png"), Buffer.from((await s("Page.captureScreenshot")).data, "base64")); };
   return { s, js, until, shot, log, net, downloads: downloadPath => send("Browser.setDownloadBehavior", { behavior: "allow", browserContextId, downloadPath }), close: () => send("Target.closeTarget", { targetId }) };
 }
-export const LOADED = "document.querySelectorAll('.frame iframe').length===2 && [...document.querySelectorAll('.frame iframe')].every(f=>f.contentDocument?.readyState==='complete'&&f.contentDocument.body?.childElementCount)";
+export const LOADED = "document.querySelectorAll('.frame.on iframe').length===2 && [...document.querySelectorAll('.frame.on iframe')].every(f=>f.contentDocument?.readyState==='complete'&&f.contentDocument.body?.childElementCount)";
 export const nudge = pathToFileURL(join(root, "nudge.html")).href;
 
 export async function pick(t, folder, input = "folder") {

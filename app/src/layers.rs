@@ -184,7 +184,10 @@ impl App {
         let old = std::mem::take(&mut *self.rows.borrow_mut());
         drop(old);
         let Some(body) = self.page_doc(self.active.get()).and_then(|d| d.body()) else {
-            return list.set_text_content(None);
+            let line = self.el("row-line");
+            list.set_text_content(None);
+            let _ = list.append_child(&line);
+            return;
         };
         // Open the groups around the selected item.
         if let Some(el) = self.picked() {
