@@ -112,7 +112,7 @@ impl App {
     }
 
     /// Move the canvas if the selected item is out of sight.
-    fn reveal(&self) {
+    pub fn reveal(&self) {
         let (Some(p), Some(el)) = (self.pick.get(), self.picked()) else { return };
         let r = item::rect(&el);
         if item::is_body(&el) || (r.w == 0.0 && r.h == 0.0) {
@@ -275,6 +275,7 @@ impl App {
             ("layer-up", some && !locked && up),
             ("layer-down", some && !locked && down),
             ("layer-rename", some),
+            ("layer-clip", some),
             ("layer-copy", some && !locked),
             ("layer-hide", some),
             ("layer-lock", some),

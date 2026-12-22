@@ -35,6 +35,7 @@ Chrome asks if you want to "upload" the folder. That is only its wording: the fi
 ## Change it
 
 - **Click** an item to select it. **Double-click** to go inside a group or edit a text.
+- **Copy and paste** with Ctrl + C and Ctrl + V. The copy goes right after the selected item. To choose the spot yourself, press **Paste** at the bottom and click there. It also works from one page to another. Ctrl + X cuts.
 - **Drag** to move it, or pull its corners to resize it.
 - Use the panel on the right for text, colours, blur, borders, shadows, spacing and size.
 - Use **Note for Claude** to write what you want in your own words.

@@ -5,6 +5,7 @@ use crate::add::{Pic, Tool};
 use crate::changes::{Changes, Comment};
 use crate::edit::{Act, Pick, Typing};
 use crate::import::{FileSet, Missing, Page, Source, OWN};
+use crate::clip::Clip;
 use crate::pages::{columns, Batch, Job, Slot};
 use crate::json::Json;
 use crate::layers::Row;
@@ -79,6 +80,8 @@ pub struct App {
     pub offers: RefCell<Vec<Job>>,
     /// Changes of pages that were put aside, still being written.
     pub writing: Cell<u32>,
+    /// The item that was copied. It stays when another page comes to the front.
+    pub clip: RefCell<Option<Clip>>,
     pub frames: RefCell<Vec<Frame>>,
     /// The untouched page, shown next to each screen by "Before / after".
     pub originals: RefCell<Vec<Frame>>,
@@ -156,6 +159,7 @@ pub fn start() {
         back: Cell::new(0),
         offers: RefCell::default(),
         writing: Cell::new(0),
+        clip: RefCell::default(),
         frames: RefCell::default(),
         originals: RefCell::default(),
         comparing: Cell::new(false),
@@ -197,6 +201,7 @@ pub fn start() {
     app.connect_add();
     app.connect_export();
     app.connect_pages();
+    app.connect_clip();
     app.open_last();
 }
 
@@ -326,12 +331,22 @@ impl App {
             }
             let tag = e.target().and_then(|t| t.dyn_into::<Element>().ok()).map_or(String::new(), |t| t.local_name());
             let field = matches!(tag.as_str(), "input" | "select" | "textarea");
+            // A slider or a colour has no text of its own to copy.
+            let kind = e.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()).map(|i| i.type_());
+            let words = field && tag != "select" && !matches!(kind.as_deref(), Some("range" | "color" | "checkbox" | "radio"));
             let command = e.ctrl_key() || e.meta_key();
             if command && !e.alt_key() {
-                let done = match e.key().to_lowercase().as_str() {
+                // On a Hebrew or Arabic keyboard, use the place of the key.
+                let key = e.key().to_lowercase();
+                let letter = if key.is_ascii() { key } else { e.code().strip_prefix("Key").map_or(key, str::to_lowercase) };
+                let plain = !words && !e.shift_key();
+                let done = match letter.as_str() {
                     "z" | "ז" => Some(app.undo(!e.shift_key())),
                     "y" | "ט" => Some(app.undo(false)),
-                    "d" | "ג" if !field => Some(app.duplicate()),
+                    "d" | "ג" if !words => Some(app.duplicate()),
+                    "c" | "ב" if plain => app.copy_item().then_some(()),
+                    "x" | "ס" if plain => app.cut_item().then_some(()),
+                    "v" | "ה" if plain => Some(app.paste()),
                     _ => None,
                 };
                 if done.is_some() {

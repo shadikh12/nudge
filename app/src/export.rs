@@ -58,7 +58,7 @@ impl App {
             ("selector".into(), selector.into()),
         ];
         if source.is_none() {
-            let from = c.added.values().flat_map(|a| &a.from).find(|f| f.0 == id).map(|f| f.1);
+            let from = c.added.values().filter(|a| self.is_copy(a)).flat_map(|a| &a.from).find(|f| f.0 == id).map(|f| f.1);
             let what = from.map_or("new item, added in this list".to_string(), |f| format!("part of a copy of {}", self.short_name(f)));
             out.push(("note".into(), what.into()));
         }
@@ -69,7 +69,7 @@ impl App {
     }
 
     /// a.button "לקנייה"
-    fn short_name(&self, id: u32) -> String {
+    pub fn short_name(&self, id: u32) -> String {
         let page = self.page.borrow();
         let el = page.as_ref().and_then(|p| p.source(id)).map(|s| s.0).or_else(|| (0..SCREENS.len()).find_map(|screen| self.element(Pick { screen, id })));
         let Some(el) = el else { return "?".into() };
@@ -82,6 +82,12 @@ impl App {
         let words = if item::is_body(&el) { String::new() } else { item::words(&el, 40) };
         let words = if words.is_empty() { el.get_attribute("alt").unwrap_or_default() } else { words };
         if words.is_empty() { out } else { format!("{out} \"{words}\"") }
+    }
+
+    /// Without an original that can be named, a copy is just a new item.
+    fn is_copy(&self, a: &crate::changes::Added) -> bool {
+        let known = |i: u32| self.alive(i) || self.page.borrow().as_ref().is_some_and(|p| p.source(i).is_some());
+        a.kind == "copy" && a.from.first().is_some_and(|f| known(f.1))
     }
 
     /// Is it on the page now? Changes to items that were deleted afterwards don't count.
@@ -146,7 +152,7 @@ impl App {
             }
             for i in p.new.iter().filter(|i| !p.old.contains(i)) {
                 let Some(a) = c.added.get(i) else { continue };
-                if a.kind == "copy" {
+                if self.is_copy(a) {
                     let of = a.from.first().map_or(String::new(), |f| self.short_name(f.1));
                     out.push(Entry { property: "copy".into(), old: of, new: place(*i), ..new("duplicate", *i) });
                 } else {
@@ -158,11 +164,11 @@ impl App {
                     if let Some(url) = c.pictures.get(i).and_then(|p| p.attrs.iter().find(|a| a.name == "src")) {
                         html = html.replace(url.old.as_deref().unwrap_or("\0"), url.new.as_deref().unwrap_or(""));
                     }
-                    out.push(Entry { property: a.kind.clone(), old: place(*i), new: self.value(&clean(&html)), ..new("add", *i) });
+                    out.push(Entry { property: match a.kind.as_str() { "pasted" => a.what.clone(), "copy" => "item".into(), k => k.into() }, old: place(*i), new: self.value(&clean(&html)), ..new("add", *i) });
                 }
             }
         }
-        let is_new = |i: &u32| c.added.get(i).is_some_and(|a| a.kind != "copy");
+        let is_new = |i: &u32| c.added.get(i).is_some_and(|a| !self.is_copy(a));
         for (i, t) in &c.texts {
             if self.alive(*i) && !is_new(i) {
                 out.push(Entry { property: "text".into(), old: self.value(&clean(&t.old_tidy)), new: self.value(&clean(&t.new_html)), ..new("text", *i) });
@@ -258,7 +264,10 @@ impl App {
             t += &match e.kind {
                 "delete" => format!("Delete {name}\n"),
                 "order" => format!("Move {name}\n   from: {}\n   to: {}\n", e.old, e.new),
-                "duplicate" => format!("Duplicate {}\n   put the copy {}\n", e.old, e.new),
+                "duplicate" => {
+                    let of = c.added.get(&e.item).and_then(|a| a.from.first()).map_or(String::new(), |f| made(f.1));
+                    format!("Duplicate {}{of}\n   put the copy {}\n", e.old, e.new)
+                }
                 "add" => format!("Add a new {} {}\n   {}\n", e.property, e.old, e.new),
                 "hide" => format!("Hide {name}\n   on: {screens}\n"),
                 _ => format!("{name}\n   on: {screens}\n   {}: {} → {}\n", e.property, show(&e.old), show(&e.new)),

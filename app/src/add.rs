@@ -1,7 +1,7 @@
 //! New items, copies, pictures from the computer, and notes for Claude.
 
 use crate::changes::{Added, Changes, Comment};
-use crate::edit::{put_inline, Pick};
+use crate::edit::Pick;
 use crate::files;
 use crate::item;
 use crate::snap::Rect;
@@ -18,6 +18,8 @@ pub enum Tool {
     /// Address and name of the chosen picture.
     Picture(String, String),
     Comment,
+    /// Put the copied item here.
+    Paste,
 }
 
 /// A picture brought in from the computer.
@@ -36,15 +38,15 @@ pub fn blob_url(data: &[u8], mime: &str) -> Result<String, JsValue> {
 }
 
 /// Where a new item would go.
-struct Spot {
-    screen: usize,
-    parent: Element,
+pub struct Spot {
+    pub screen: usize,
+    pub parent: Element,
     /// Before this item, or at the end.
-    before: Option<u32>,
+    pub before: Option<u32>,
     line: Rect,
 }
 
-fn holds(el: &Element) -> bool {
+pub fn holds(el: &Element) -> bool {
     const NO: [&str; 38] = [
         "ul", "ol", "dl", "table", "thead", "tbody", "tfoot", "tr", "select", "svg", "img", "picture", "video", "audio", "canvas", "iframe", "embed", "object",
         "a", "button", "p", "h1", "h2", "h3", "h4", "h5", "h6", "input", "textarea", "label", "span", "summary", "details", "pre", "hr", "colgroup", "br", "head",
@@ -108,6 +110,7 @@ impl App {
             Some(Tool::Button) => "Click where the new button should go.",
             Some(Tool::Picture(..)) => "Click where the new picture should go.",
             Some(Tool::Comment) => "Click a spot on the page to write a note for Claude.",
+            Some(Tool::Paste) => "Click where the copy should go.",
         };
         let pressed = match &t {
             Some(Tool::Text) => "add-text",
@@ -115,9 +118,10 @@ impl App {
             Some(Tool::Button) => "add-button",
             Some(Tool::Picture(..)) => "add-picture",
             Some(Tool::Comment) => "add-comment",
+            Some(Tool::Paste) => "add-paste",
             None => "",
         };
-        for id in ["add-text", "add-box", "add-button", "add-picture", "add-comment"] {
+        for id in ["add-text", "add-box", "add-button", "add-picture", "add-comment", "add-paste"] {
             let _ = self.el(id).set_attribute("aria-pressed", if id == pressed { "true" } else { "false" });
         }
         self.el("prompt-text").set_text_content(Some(say));
@@ -140,7 +144,7 @@ impl App {
         }
     }
 
-    fn spot(&self, px: f64, py: f64) -> Option<Spot> {
+    pub fn spot(&self, px: f64, py: f64) -> Option<Spot> {
         let (screen, x, y) = self.locate(px, py)?;
         let doc = self.page_doc(screen)?;
         let mut parent = doc.element_from_point(x as f32, y as f32)?;
@@ -186,6 +190,10 @@ impl App {
         }
         let Some(spot) = self.spot(px, py) else { return };
         self.set_tool(None);
+        if tool == Tool::Paste {
+            let clip = self.clip.borrow().clone();
+            return clip.into_iter().for_each(|c| self.paste_into(c, spot.screen, spot.parent.clone(), spot.before));
+        }
         let doc = spot.parent.owner_document().unwrap();
         let lang = doc.document_element().and_then(|e| e.get_attribute("lang")).unwrap_or_default();
         let rtl = item::css(&spot.parent, "direction") == "rtl";
@@ -204,10 +212,10 @@ impl App {
                 ("button", self.like_other_buttons(&spot.parent, id, text))
             }
             Tool::Picture(url, _) => ("picture", format!("<img data-nudge=\"{id}\" src=\"{url}\" alt=\"\" style=\"width: 320px; max-width: 100%; height: auto\">")),
-            Tool::Comment => return,
+            Tool::Comment | Tool::Paste => return,
         };
         let group = item::id(&spot.parent).unwrap();
-        self.insert(group, &spot.parent, spot.before, id, Added { kind: kind.into(), html, from: vec![] }, |_| {});
+        self.insert(group, &spot.parent, spot.before, id, Added { kind: kind.into(), html, from: vec![], what: String::new() }, |_| {});
         self.pick.set(Some(Pick { screen: spot.screen, id }));
         self.active.set(spot.screen);
         self.done("");
@@ -216,7 +224,7 @@ impl App {
         }
     }
 
-    fn insert(&self, group: u32, parent: &Element, before: Option<u32>, id: u32, added: Added, more: impl FnOnce(&mut Changes)) {
+    pub fn insert(&self, group: u32, parent: &Element, before: Option<u32>, id: u32, added: Added, more: impl FnOnce(&mut Changes)) {
         let now = item::ids(parent);
         let mut new = now.clone();
         let at = before.and_then(|b| new.iter().position(|i| *i == b)).unwrap_or(new.len());
@@ -256,43 +264,6 @@ impl App {
         format!("<button data-nudge=\"{id}\" type=\"button\" style=\"padding: 12px 28px; border: 0; border-radius: 8px; background-color: #1e2329; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer\">{text}</button>")
     }
 
-    pub fn duplicate(&self) {
-        self.stop_typing();
-        let (Some(p), Some(el)) = (self.pick.get(), self.picked()) else { return };
-        if item::is_body(&el) || self.changes.borrow().locked.contains(&p.id) {
-            return;
-        }
-        let (Some(parent), Ok(copy)) = (el.parent_element(), el.clone_node_with_deep(true)) else { return };
-        let (Some(group), copy) = (item::id(&parent), copy.unchecked_into::<Element>()) else { return };
-        let changes = self.changes.borrow().clone();
-        let olds = item::all_ids(&el);
-        // Take this screen's edits off the copy; each screen gets its own edits back below.
-        for old in &olds {
-            let part = if *old == p.id { Some(copy.clone()) } else { copy.query_selector(&format!("[data-nudge=\"{old}\"]")).ok().flatten() };
-            if let Some(part) = part {
-                changes.of(p.screen, *old).iter().for_each(|(n, c)| put_inline(&part, n, &c.inline));
-            }
-        }
-        let from: Vec<(u32, u32)> = olds.iter().map(|o| (self.new_id(), *o)).collect();
-        let list = copy.query_selector_all("[data-nudge]").unwrap();
-        let parts = std::iter::once(copy.clone()).chain((0..list.length()).filter_map(|i| Some(list.item(i)?.unchecked_into())));
-        for (part, (new, _)) in parts.collect::<Vec<Element>>().iter().zip(&from) {
-            let _ = part.set_attribute("data-nudge", &new.to_string());
-        }
-        let id = from[0].0;
-        let ids = item::ids(&parent);
-        let next = ids.iter().position(|i| *i == p.id).and_then(|i| ids.get(i + 1)).copied();
-        let added = Added { kind: "copy".into(), html: copy.outer_html(), from: from.clone() };
-        self.insert(group, &parent, next, id, added, |c| {
-            for (new, old) in &from {
-                let styles: Vec<_> = changes.styles.iter().filter(|(k, _)| k.1 == *old).map(|(k, v)| ((k.0, *new, k.2.clone()), v.clone())).collect();
-                c.styles.extend(styles);
-            }
-        });
-        self.pick.set(Some(Pick { screen: p.screen, id }));
-        self.done("");
-    }
-
     // ---- pictures -------------------------------------------------------------------------
 
     /// Ask for a picture file: to replace the selected one, or for a new item.
@@ -320,13 +291,8 @@ impl App {
         let test = HtmlImageElement::new()?;
         test.set_src(&url);
         JsFuture::from(test.decode()).await?;
-        // Two different pictures with one name would mix up the files for Claude.
-        let same = |n: &str| self.pics.borrow().iter().any(|p| p.name == n && p.data != data);
-        let full = file.name();
-        let (stem, end) = full.rsplit_once('.').map_or((full.as_str(), String::new()), |(a, b)| (a, format!(".{b}")));
-        let name = std::iter::once(full.clone()).chain((2..).map(|i| format!("{stem}-{i}{end}"))).find(|n| !same(n)).unwrap();
-        self.keep_picture(&name, &mime, &data);
-        self.pics.borrow_mut().push(Pic { url: url.clone(), name: name.clone(), mime, data });
+        let _ = Url::revoke_object_url(&url);
+        let (url, name) = self.add_pic(&file.name(), &mime, data)?;
         match self.replacing.take() {
             Some(p) => {
                 self.put_picture(p, &url, &name)?;

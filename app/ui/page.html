@@ -44,9 +44,9 @@
   <div id="layer-list" role="tree" aria-label="Everything on the page"><div id="row-line" hidden></div></div>
   <div class="actions" role="group" aria-label="Selected layer">
     <button id="layer-up">Move up</button><button id="layer-down">Move down</button>
-    <button id="layer-rename">Rename</button><button id="layer-copy" title="Ctrl + D">Duplicate</button>
-    <button id="layer-hide">Hide</button><button id="layer-lock">Lock</button>
-    <button id="layer-delete" title="Delete key">Delete</button>
+    <button id="layer-clip" title="Ctrl + C">Copy</button><button id="layer-copy" title="Ctrl + D">Duplicate</button>
+    <button id="layer-rename">Rename</button><button id="layer-hide">Hide</button>
+    <button id="layer-lock">Lock</button><button id="layer-delete" title="Delete key">Delete</button>
   </div>
 </aside>
 
@@ -84,6 +84,7 @@
   <button id="add-box" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v11h-13z"/></svg>Box</button>
   <button id="add-picture" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM3 13l4-4 4 4 2.5-2.5L17 14M13 7.5h.01"/></svg>Picture</button>
   <button id="add-button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6h10a4 4 0 0 1 0 8H5a4 4 0 0 1 0-8zM7 10h6"/></svg>Button</button>
+  <button id="add-paste" aria-pressed="false" disabled title="First select something and copy it"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4H4.5v13h11V4H13M7 2.5h6v3H7z"/></svg>Paste</button>
   <button id="add-comment" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v9.5H9L5.5 17v-3.5H3z"/></svg>Note for Claude</button>
 </div>
 <div id="zoom" role="group" aria-label="Zoom">

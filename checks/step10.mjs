@@ -1,0 +1,44 @@
+// Copy, cut and paste, also between pages. Run: node checks/step10.mjs <folder for pictures>
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { check, sleep, tab, pick, run, fresh, nudge } from "./lib.mjs";
+import { open, CTRL } from "./editor.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "nudge-paste-")), svg = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40" fill="${c}"/></svg>`;
+const page = (title, css, body, more = "") => `<!DOCTYPE html><html${more}><head><meta charset="utf-8"><title>${title}</title><style>body{margin:0;font:20px Arial}section{padding:20px}h1{margin:0}${css}</style></head><body>${body}</body></html>`;
+writeFileSync(join(dir, "red.svg"), svg("red")); writeFileSync(join(dir, "a.html"), page("First", ".card{background:#def;border:2px solid #123;padding:10px}.pin{position:absolute;left:600px;top:20px;width:50px;height:50px;background:#f80}", `<section id="s"><h1>First</h1><div class="card"><img src="red.svg" alt="Red"><p>Words</p></div></section><ul><li>One</li><li>Two</li></ul><i class="pin"></i>`));
+writeFileSync(join(dir, "b.html"), page("Second", "", `<section id="s"><h1>Second</h1><p class="last">End</p></section>`, ` dir="rtl"`));
+const done = (t, n) => t.until(`document.getElementById('loading').hidden && document.querySelectorAll('.frame').length===${n * 2} && document.getElementById('start').hidden`, n + " pages");
+const go = async (t, i) => { await t.js(`document.querySelectorAll('#open-list .open-page button:first-child')[${i}].click()`); await sleep(150); await t.prepareAgain(); };
+const two = async ctx => { const t = await open(null, ctx); await t.js("document.querySelector('#open').click()"); await pick(t, dir); await t.until("document.querySelectorAll('#pages button').length===2", "list"); await t.js("document.getElementById('open-all').click()"); await done(t, 3); await t.js("document.querySelectorAll('#open-list .close')[0].click()"); await done(t, 2); await go(t, 0); return t; };
+const ctrl = (t, k) => t.key(k, "Key" + k.toUpperCase(), k.toUpperCase().charCodeAt(0), CTRL);
+const text = async t => { await t.press("export-open"); await sleep(150); const s = await t.js("document.getElementById('export-text').textContent"); await t.press("export-close"); return s; };
+const unique = t => t.js("[0,1].every(i=>(l=>new Set(l).size===l.length)([...D(i).querySelectorAll('[data-nudge]')].map(e=>e.dataset.nudge)))");
+
+await run({
+  async same() {
+    const t = await two(await fresh()); check("Paste is off before anything is copied", await t.js("document.getElementById('add-paste').disabled")); await ctrl(t, "v"); check("and Ctrl + V does nothing", await t.original(0));
+    await t.deep("h1"); await t.press("add-box"); const h = await t.box("h1"); await t.click(h.x + 20, h.y + h.h - 2); const made = "D(0).querySelectorAll('#s > div:not(.card)')"; check("a box was added", (await t.js(made + ".length")) === 1);
+    await t.set("fill-color", "#ff0000"); await t.js("document.getElementById('fill-color').focus()"); await ctrl(t, "c"); await t.shot("s10-1-copied"); await ctrl(t, "v"); await ctrl(t, "v");
+    check("a box is copied and pasted twice, with its colour", await t.js(`${made}.length===3 && [...${made}].every(e=>getComputedStyle(e).backgroundColor==='rgb(255, 0, 0)')`)); check("the phone has them too, without the colour of the computer", await t.js("(l=>l.length===3 && l.every(e=>getComputedStyle(e).backgroundColor!=='rgb(255, 0, 0)'))([...D(1).querySelectorAll('#s > div:not(.card)')])")); check("every item has its own number", await unique(t));
+    await t.set("fill-color", "#0000ff"); check("the last copy is selected and changes alone", (await t.js(`[...${made}].map(e=>getComputedStyle(e).backgroundColor).join('|')`)) === "rgb(255, 0, 0)|rgb(255, 0, 0)|rgb(0, 0, 255)"); await t.press("undo"); await t.press("undo"); check("undo takes back one paste", (await t.js(made + ".length")) === 2);
+    await t.deep(".card"); await t.press("layer-clip"); await t.press("add-paste"); const li = await t.box("li", 0, 0); check("the Paste button asks where", (await t.js("document.getElementById('prompt-text').textContent")).includes("copy should go")); await t.click(li.x + 40, li.y + li.h / 2); check("a group is not put inside a list", await t.js("!D(0).querySelector('ul .card') && D(0).querySelector('ul').previousElementSibling.className==='card'"));
+    await t.deep("li", 0, 0); await ctrl(t, "x"); check("cut takes it away", (await t.js("D(0).querySelector('ul').innerText.trim()")) === "Two"); await t.deep("li"); await t.key("ה", "KeyV", 86, CTRL); check("a Hebrew keyboard pastes too", (await t.js("D(0).querySelector('ul').innerText.trim().replace(/\\s+/g,' ')")) === "Two One");
+    await t.deep(".pin"); await t.key("ؤ", "KeyC", 67, CTRL); await ctrl(t, "v"); check("a copy never hides exactly on top of the original", await t.js("(l=>l.length===2 && l[1].getBoundingClientRect().x===l[0].getBoundingClientRect().x+24)(D(0).querySelectorAll('.pin'))"));
+    const s = await text(t); console.log(s.split("\n").map(l => "     | " + l).join("\n")); check("Claude's list names the copies", s.includes('Duplicate div.card') && /Duplicate div \(the new item from change \d\)/.test(s) && s.includes("Duplicate li \"One\"") && s.includes("Delete li \"One\"") && !s.includes("?") && !s.includes("blob:"));
+    // The original changes after it was copied: then the list must describe the copy itself.
+    await t.esc(); await t.deep(".card p"); await ctrl(t, "c"); await t.press("edit-text"); await t.all(); await t.type("Other"); await t.esc(); await ctrl(t, "v"); check("a paste is what was copied, not what it became", (await t.js("D(0).querySelector('.card').innerText.trim().replace(/\\s+/g,' ')")) === "Other Words"); check("and the list says so", (await text(t)).includes("<p>Words</p>"));
+    await t.press("edit-text"); await ctrl(t, "v"); await t.esc(); check("Ctrl + V while typing doesn't paste an item", (await t.js("D(0).querySelectorAll('.card')[0].querySelectorAll('p').length")) === 2);
+    await t.deep("h1"); await t.press("layer-lock"); await ctrl(t, "x"); check("a locked item can't be cut", await t.js("!!D(0).querySelector('h1')")); check("same page: no errors", !t.log.length && !t.net.length, t.log.join());
+  },
+  async other() {
+    const ctx = await fresh(), t = await two(ctx); await t.deep(".card"); await t.set("text-color", "#ff0000"); await ctrl(t, "c"); await go(t, 1); await t.deep("h1"); await ctrl(t, "v"); await sleep(400);
+    check("an item goes to another page, after the selected one", await t.js("[0,1].every(i=>D(i).querySelector('h1').nextElementSibling?.className==='card')")); check("its changes came along", (await t.css(".card", "color")) === "rgb(255, 0, 0)" && (await t.css(".card", "color", 1)) !== "rgb(255, 0, 0)"); check("Nudge says that the CSS is missing here", (await t.js("document.getElementById('toast-text').textContent")).includes("same CSS")); await t.shot("s10-2-other");
+    const look = "D(0).querySelector('.card img').naturalWidth"; check("the picture is there", (await t.js(look)) === 60); const s = await text(t); console.log(s.split("\n").map(l => "     | " + l).join("\n")); check("the list says where it came from", s.includes('copy of div.card') && s.includes('page "First"') && s.includes('src="red.svg"') && !s.includes("blob:"));
+    await t.esc(); await t.press("add-paste"); const p = await t.box(".last"); await t.click(p.x + p.w / 2, p.y + p.h - 2); await sleep(400); check("the Paste button works there too, and the picture is kept once", await t.js("D(0).querySelectorAll('.card').length===2 && D(0).querySelector('.last').nextElementSibling.className==='card' && new Set([...D(0).querySelectorAll('.card img')].map(i=>i.src)).size===1")); check("every number is different", await unique(t)); await t.press("undo"); await t.saved();
+    await t.js("document.querySelectorAll('#open-list .close')[0].click()"); await sleep(300); await t.prepareAgain(); await t.deep("h1"); await ctrl(t, "v"); await sleep(400); check("it can still be pasted after its page was closed", await t.js("(l=>l.length===2 && l.every(i=>i.naturalWidth===60))([...D(0).querySelectorAll('.card img')])")); await t.saved(); await sleep(300); await t.close();
+    const u = await tab(nudge, 2000, 900, ctx); await u.until("document.querySelectorAll('.frame').length===2 && document.querySelector('.frame iframe').contentDocument?.querySelectorAll('.card img').length===2", "page after closing"); await sleep(400);
+    check("after closing Nudge the copies and pictures are back", await u.js("[...document.querySelector('.frame iframe').contentDocument.querySelectorAll('.card img')].every(i=>i.naturalWidth===60)")); check("other page: no errors", !t.log.length && !u.log.length && !t.net.length && !u.net.length, t.log.concat(u.log).join());
+  },
+});

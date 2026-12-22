@@ -1,5 +1,6 @@
 mod add;
 pub mod changes;
+mod clip;
 pub mod color;
 pub mod css;
 pub mod describe;
