@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Nudge itself is not allowed to contact the internet either. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nudge</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <strong>Nudge</strong>
+  <button id="open"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 16V4.5h5l2 2.5h8v9z"/></svg>Open page</button>
+  <span id="page-name" dir="auto"></span>
+  <button id="missing-button" class="note" hidden></button>
+</header>
+
+<main id="stage">
+  <div id="world"></div>
+  <div id="labels"></div>
+</main>
+
+<p id="hint" hidden>Drag to move around. Hold Ctrl and scroll to zoom.</p>
+<div id="zoom" role="group" aria-label="Zoom" hidden>
+  <button id="zoom-out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
+  <button id="zoom-real" title="Show at real size (100%)">100%</button>
+  <button id="zoom-in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>
+  <button id="fit">Show both screens</button>
+</div>
+
+<section id="missing" aria-label="Files that were not found" hidden>
+  <h2>Not in the folder you chose</h2>
+  <div id="missing-list"></div>
+  <button id="missing-close">Close</button>
+</section>
+
+<section id="start">
+  <div class="card">
+    <h1>Open a page from your website</h1>
+    <ol>
+      <li>In Chrome, open the page and press <kbd>Ctrl</kbd> + <kbd>S</kbd>.</li>
+      <li>Choose “Webpage, Complete” and save it in a new, empty folder.</li>
+      <li>Choose that folder here, or drag it onto this window.</li>
+    </ol>
+    <div class="row">
+      <button id="choose-folder" class="main">Choose the folder</button>
+      <button id="try-sample">Try a sample page</button>
+      <button id="choose-files">Choose files instead</button>
+      <button id="close-start" hidden>Cancel</button>
+    </div>
+    <p class="small">Chrome may ask if you want to “upload” the files. That is only its wording: they stay on this computer, and your originals are never changed.</p>
+    <p id="message" role="status" hidden></p>
+    <div id="choose-page" hidden>
+      <h2>This folder has several pages. Which one?</h2>
+      <div id="pages"></div>
+    </div>
+  </div>
+</section>
+<div id="drop" aria-hidden="true">Drop the folder to open it</div>
+<input id="folder" type="file" webkitdirectory multiple tabindex="-1" aria-hidden="true">
+<input id="files" type="file" multiple hidden>
+
+<script>/*GLUE*/</script>
+<script>
+wasm_bindgen({ module_or_path: Uint8Array.from(atob("WASM_BASE64"), c => c.charCodeAt(0)) }).catch(error => {
+  console.error(error);
+  const message = document.getElementById("message");
+  message.hidden = false;
+  message.textContent = "Nudge couldn't start. Open this file in an up-to-date Chrome.";
+});
+</script>
+</body>
+</html>
