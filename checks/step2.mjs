@@ -1,43 +1,8 @@
 // Step 2: select, move, resize, edit text. Run: node checks/step2.mjs <folder for pictures>
 import { join } from "node:path";
-import { root, check, sleep, tab, LOADED, nudge, pick, run } from "./lib.mjs";
+import { root, check, sleep, LOADED, run } from "./lib.mjs";
+import { open, ALT, CTRL, SHIFT } from "./editor.mjs";
 
-const ALT = 1, CTRL = 2, SHIFT = 8;
-async function open(folder) {
-  const t = await tab(nudge); await sleep(300);
-  if (folder) { await pick(t, folder); await sleep(400); if (await t.js("document.querySelectorAll('#pages button').length>1")) await t.js("[...document.querySelectorAll('#pages button')].find(b=>b.textContent.endsWith('shop.html')).click()"); }
-  else await t.js("document.getElementById('try-sample').click()");
-  await t.until(LOADED, "frames"); await sleep(400);
-  const prepare = () => t.js(`window.D=i=>document.querySelectorAll('.frame iframe')[i].contentDocument;
-    window.Q=(s,i=0,n=0)=>D(i).querySelectorAll(s)[n];
-    window.B=(s,i=0,n=0)=>{const f=document.querySelectorAll('.frame')[i].getBoundingClientRect(),z=f.width/[1280,390][i],r=Q(s,i,n).getBoundingClientRect();return{x:f.x+r.x*z,y:f.y+r.y*z,w:r.width*z,h:r.height*z,z,rw:r.width,rh:r.height}};
-    window.P=()=>{const p=document.getElementById('pick');if(p.hidden)return null;const r=p.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}};
-    window.CLEAN=i=>{const c=D(i).body.cloneNode(true);return c.outerHTML}; window.START=[CLEAN(0),CLEAN(1)]`);
-  await prepare();
-  const fresh = async () => { await t.js("D(0).old=1;document.getElementById('try-sample').click()"); await t.until("!document.querySelector('.frame iframe')?.contentDocument?.old && " + LOADED, "fresh page"); await sleep(60); await prepare(); };
-  const json = async e => JSON.parse(await t.js(`JSON.stringify(${e})`));
-  const mouse = (type, x, y, o = {}) => t.s("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" && !o.buttons ? "none" : "left", ...o });
-  const click = async (x, y, modifiers = 0, clickCount = 1) => { await mouse("mouseMoved", x, y); for (let c = 1; c <= clickCount; c++) { await mouse("mousePressed", x, y, { clickCount: c, modifiers }); await mouse("mouseReleased", x, y, { clickCount: c, modifiers }); } };
-  const box = (s, i = 0, n = 0) => json(`B(${JSON.stringify(s)},${i},${n})`);
-  const mid = async (s, i, n) => { const b = await box(s, i, n); return [b.x + b.w / 2, b.y + b.h / 2]; };
-  const drag = async (x, y, dx, dy, modifiers = 0, drop = true) => {
-    await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y, { clickCount: 1, modifiers });
-    for (const k of [.3, .7, 1]) await mouse("mouseMoved", x + dx * k, y + dy * k, { buttons: 1, modifiers });
-    if (drop) await mouse("mouseReleased", x + dx, y + dy, { modifiers });
-  };
-  const key = async (key, code = "", vk = 0, modifiers = 0, text) => { await t.s("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, windowsVirtualKeyCode: vk, modifiers, text }); await t.s("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, modifiers }); };
-  const type = async s => { for (const c of s) c === "\n" ? await key("Enter", "Enter", 13, 0, "\r") : await key(c, c === " " ? "Space" : "", c === " " ? 32 : 0, 0, c); };
-  const esc = () => key("Escape", "Escape", 27), all = () => t.s("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: CTRL, commands: ["selectAll"] });
-  const deep = async (s, i, n) => { await esc(); await click(...await mid(s, i, n), CTRL); };
-  const picked = async (s, i, n) => { const b = await box(s, i, n), p = await json("P()"); return !!p && ["x", "y", "w", "h"].every(k => Math.abs(b[k] - p[k]) < 1); };
-  const original = i => t.js(`CLEAN(${i})===START[${i}]`);
-  const zoomTo = async (s, i = 0, n = 0) => { // Bring an item to the middle of the window at real size.
-    await t.js("document.getElementById('zoom-real').click()"); await show(s, i, n);
-  };
-  const show = async (s, i = 0, n = 0) => { const b = await box(s, i, n);
-    await mouse("mouseWheel", 700, 700, { deltaX: b.x + b.w / 2 - 700, deltaY: b.y + b.h / 2 - 420, button: "none" }); await sleep(60); };
-  return { ...t, json, mouse, click, box, mid, drag, key, type, esc, all, deep, picked, original, zoomTo, show, fresh };
-}
 const near = (a, b, by = 1) => Math.abs(a - b) <= by;
 
 async function resize(items) {
@@ -74,7 +39,7 @@ await run({
     await t.js("document.getElementById('go-out').click()"); check("Go out selects the group around", await t.picked(".hero-text"));
     await t.js("document.getElementById('go-inside').click()"); check("Go inside selects the first part", await t.picked("h1"));
     await t.click(...await t.mid("h1", 1)); check("items on the phone can be selected", await t.picked(".hero", 1));
-    await t.click(...await t.mid(".card img", 0, 1), CTRL); check("Ctrl + click selects the smallest part", await t.picked(".card img", 0, 1));
+    const im = await t.box(".card img", 0, 1); await t.click(im.x + im.w / 2, im.y + 20, CTRL); check("Ctrl + click selects the smallest part", await t.picked(".card img", 0, 1));
     await t.esc(); check("Esc clears the selection", await t.json("P()===null"));
     await t.click(...h1); const f = await t.json("document.querySelectorAll('.frame')[1].getBoundingClientRect()"); await t.click(f.right + 6, 450); check("a click on the empty canvas clears the selection", await t.json("P()===null"));
     check("selecting changes nothing on the page", await t.original(0) && await t.original(1)); check("select: no errors", !t.log.length, t.log.join());
@@ -106,8 +71,8 @@ await run({
     await t.js("document.getElementById('fit').click()"); await t.show(".card", 0, 1); await t.click(...await t.mid("h3", 0, 1), CTRL); await t.js("document.getElementById('go-out').click()"); const z1 = await t.box(".card", 0, 1); await t.drag(...await t.mid("h3", 0, 1), 60, 40, ALT); const z2 = await t.box(".card", 0, 1);
     check("moving works when zoomed out", near(z2.x - z1.x, 60) && near(z2.y - z1.y, 40), JSON.stringify([z1, z2])); for (let k = 0; k < 9; k++) await t.js("document.getElementById('zoom-out').click()"); await t.show(".card img", 0, 2); await t.deep(".card img", 0, 2); const y1 = await t.box(".card img", 0, 2); await t.drag(...await t.mid(".card img", 0, 2), 15, 10, ALT); const y2 = await t.box(".card img", 0, 2);
     check("tiny items can still be grabbed and moved", y1.w < 28 && near(y2.x - y1.x, 15) && near(y2.w, y1.w, .1), JSON.stringify([y1, y2])); check("move: no errors", !t.log.length, t.log.join());
-    let asked = false; t.s("Page.reload").catch(() => {}); for (let i = 0; i < 20 && !asked; i++) { await sleep(60); asked = await Promise.race([t.js("1").then(() => false), sleep(200).then(() => true)]); }
-    check("closing with changes asks first", asked); await t.s("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
+    await t.until("document.getElementById('saved').textContent.startsWith('Saved')", "saving"); const LOOK = String.raw`[0,1].map(i=>document.querySelectorAll('.frame iframe')[i].contentDocument.body.outerHTML.replace(/blob:[^\s"')&]+/g,'')).join().replace(/style="([^"]*)"/g,(m,v)=>v.split(';').map(x=>x.trim()).sort().join(';'))`, mine = await t.js(LOOK); await t.s("Page.reload"); await sleep(300); await t.until(LOADED, "page after reload"); await sleep(500);
+    check("after a reload the page and the changes are back", mine.includes("translate") && (await t.js(LOOK)) === mine);
   },
   resize1: () => resize([[".button", 0], [".hero-text", 0], ["h1", 0], [".logo", 0]]),
   resize2: () => resize([[".card", 0], [".card img", 1], ["main", 0], ["h2", 0]]),
@@ -130,7 +95,7 @@ await run({
     await t.click(...await t.mid(".hero p"), 0, 2); await t.all(); await t.type(first); await t.esc(); check("typing the old text again leaves no change", await t.original(0) && await t.original(1), await t.js("Q('.hero p').outerHTML"));
     await t.zoomTo("[lang=ar]"); await t.deep("[lang=ar]"); await t.key("Enter", "Enter", 13); await t.key("End", "End", 35, CTRL); await t.type(" مرحبا"); await t.esc();
     check("Arabic is added at the end", (await t.js("Q('[lang=ar]',1).textContent")).endsWith("قطعة. مرحبا"), await t.js("Q('[lang=ar]').textContent"));
-    await t.zoomTo(".button"); await t.deep(".button"); await t.js("document.getElementById('edit-text').click()"); await t.all(); await t.type("קנו עכשיו"); await t.click(30, 450); check("spaces work in a link button, and a click outside finishes", (await t.js("Q('.button',1).textContent")) === "קנו עכשיו" && !await t.js("Q('.button').isContentEditable"), await t.js("Q('.button').outerHTML"));
+    await t.zoomTo(".button"); await t.deep(".button"); await t.js("document.getElementById('edit-text').click()"); await t.all(); await t.type("קנו עכשיו"); await t.click(290, 450); check("spaces work in a link button, and a click outside finishes", (await t.js("Q('.button',1).textContent")) === "קנו עכשיו" && !await t.js("Q('.button').isContentEditable"), await t.js("Q('.button').outerHTML"));
     check("the link did not open", await t.js("D(0).location.href==='about:srcdoc' && !D(0).location.hash"));
     await t.zoomTo("h2"); await t.deep("h2"); await t.click(...await t.mid("h2"), 0, 2); await t.all(); const paste = "(()=>{const d=new DataTransfer();d.setData('text/html','<b onclick=x>שלום</b>');d.setData('text/plain','שלום');Q('h2').dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))})()"; await t.js(paste); await t.s("Input.insertText", { text: "<b>שלום</b>" }); await t.esc();
     check("typed or pasted code stays plain text", await t.js("Q('h2').children.length===0 && Q('h2').textContent.includes('<b>שלום</b>')"), await t.js("Q('h2').outerHTML"));

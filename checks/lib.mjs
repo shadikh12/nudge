@@ -23,8 +23,11 @@ let bad = 0;
 export const check = (name, ok, extra = "") => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : "  " + extra}`); };
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function tab(url, w = 1440, h = 900) {
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true });
+// Every check gets its own empty browser, so work saved by one is not seen by another.
+export const fresh = async () => (await send("Target.createBrowserContext")).browserContextId;
+export async function tab(url, w = 2000, h = 900, context) {
+  const browserContextId = context || await fresh();
+  const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, browserContextId });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const s = (m, p) => send(m, p, sessionId), log = [], net = [];
   listeners.push(d => { if (d.sessionId !== sessionId) return;
@@ -41,7 +44,7 @@ export async function tab(url, w = 1440, h = 900) {
   const until = async (e, what) => { for (let i = 0; i < 100; i++) { if (await js(e).catch(() => false)) return; await sleep(80); } throw new Error("waited too long for: " + what + " / " + await js("document.body.innerText.slice(0,600)")); };
   await until("document.readyState==='complete'", "page load");
   const shot = async name => { if (shots) writeFileSync(join(shots, name + ".png"), Buffer.from((await s("Page.captureScreenshot")).data, "base64")); };
-  return { s, js, until, shot, log, net };
+  return { s, js, until, shot, log, net, downloads: downloadPath => send("Browser.setDownloadBehavior", { behavior: "allow", browserContextId, downloadPath }), close: () => send("Target.closeTarget", { targetId }) };
 }
 export const LOADED = "document.querySelectorAll('.frame iframe').length===2 && [...document.querySelectorAll('.frame iframe')].every(f=>f.contentDocument?.readyState==='complete'&&f.contentDocument.body?.childElementCount)";
 export const nudge = pathToFileURL(join(root, "nudge.html")).href;
@@ -52,6 +55,8 @@ export async function pick(t, folder, input = "folder") {
 }
 
 export async function run(jobs) {
+  // "node checks/step3.mjs <pictures folder> <names>" runs only the named checks.
+  if (process.argv[3]) jobs = Object.fromEntries(process.argv[3].split(",").map(k => [k, jobs[k]]));
   const stop = setTimeout(() => { console.log("FAIL took too long"); chrome.kill(); process.exit(1); }, 55000);
   await Promise.all(Object.entries(jobs).map(([k, f]) => f().catch(e => check(k, false, e.message))));
   clearTimeout(stop); await send("Browser.close").catch(() => {}); await sleep(400);

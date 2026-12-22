@@ -14,7 +14,25 @@
   <button id="open"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 16V4.5h5l2 2.5h8v9z"/></svg>Open page</button>
   <span id="page-name" dir="auto"></span>
   <button id="missing-button" class="note" hidden></button>
+  <div class="working-only">
+    <span id="saved" role="status"></span>
+    <button id="undo" title="Undo (Ctrl + Z)" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4 3.5 7.5 7 11M4 7.5h8a4.5 4.5 0 0 1 0 9H8"/></svg>Undo</button>
+    <button id="redo" title="Redo (Ctrl + Y)" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m13 4 3.5 3.5L13 11M16 7.5H8a4.5 4.5 0 0 0 0 9h4"/></svg>Redo</button>
+    <button id="compare" aria-pressed="false">Before / after</button>
+    <button id="export-open" class="main">Copy changes for Claude<span id="count" hidden></span></button>
+  </div>
 </header>
+
+<aside id="layers" class="working-only" aria-label="Layers">
+  <div class="head"><h2>Layers</h2><span id="layers-screen"></span></div>
+  <div id="layer-list" role="tree" aria-label="Everything on the page"><div id="row-line" hidden></div></div>
+  <div class="actions" role="group" aria-label="Selected layer">
+    <button id="layer-up">Move up</button><button id="layer-down">Move down</button>
+    <button id="layer-rename">Rename</button><button id="layer-copy" title="Ctrl + D">Duplicate</button>
+    <button id="layer-hide">Hide</button><button id="layer-lock">Lock</button>
+    <button id="layer-delete" title="Delete key">Delete</button>
+  </div>
+</aside>
 
 <main id="stage" tabindex="0" aria-label="Your page">
   <div id="world"></div>
@@ -26,6 +44,8 @@
     <i data-pull="nw" class="corner"></i><i data-pull="ne" class="corner"></i><i data-pull="sw" class="corner"></i><i data-pull="se" class="corner"></i>
   </div>
   <div id="size" hidden></div>
+  <div id="spot" hidden></div>
+  <div id="pins"></div>
   <div id="tools" role="group" aria-label="Selected item" hidden>
     <strong id="item-name"></strong>
     <button id="edit-text">Edit text</button>
@@ -33,15 +53,87 @@
     <button id="go-out">Go out</button>
     <button id="done" class="main">Done</button>
   </div>
+  <div id="note" role="dialog" aria-label="Note for Claude" hidden>
+    <label for="note-text">Note for Claude</label>
+    <textarea id="note-text" dir="auto" rows="4" placeholder="What should Claude change here?"></textarea>
+    <div class="row"><button id="note-save" class="main">Save note</button><button id="note-delete">Delete</button></div>
+  </div>
 </main>
 
-<p id="hint" hidden>Click to select, double-click to go inside. Drag a selected item to move it, or drag anywhere else to look around.</p>
-<div id="zoom" role="group" aria-label="Zoom" hidden>
+<div id="work" hidden>
+<div id="prompt" role="status" hidden><span id="prompt-text"></span><button id="prompt-cancel">Cancel</button></div>
+<div id="add" role="group" aria-label="Add to the page">
+  <span>Add</span>
+  <button id="add-text" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5V4h12v1.5M10 4v12M7.5 16h5"/></svg>Text</button>
+  <button id="add-box" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v11h-13z"/></svg>Box</button>
+  <button id="add-picture" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM3 13l4-4 4 4 2.5-2.5L17 14M13 7.5h.01"/></svg>Picture</button>
+  <button id="add-button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6h10a4 4 0 0 1 0 8H5a4 4 0 0 1 0-8zM7 10h6"/></svg>Button</button>
+  <button id="add-comment" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v9.5H9L5.5 17v-3.5H3z"/></svg>Note for Claude</button>
+</div>
+<div id="zoom" role="group" aria-label="Zoom">
   <button id="zoom-out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
   <button id="zoom-real" title="Show at real size (100%)">100%</button>
   <button id="zoom-in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>
-  <button id="fit">Show both screens</button>
+  <button id="fit">Show everything</button>
 </div>
+</div>
+
+<aside id="panel" class="working-only" aria-label="Look of the selected item">
+  <div id="panel-empty">
+    <h2>Nothing selected</h2>
+    <p>Click something on the page to change how it looks.</p>
+    <p>Double-click to go inside a group, or to edit a text.</p>
+    <p>Drag the selected item to move it. Drag anywhere else to look around, and turn the mouse wheel with <kbd>Ctrl</kbd> to zoom.</p>
+  </div>
+  <div id="panel-item" hidden>
+    <h2 id="panel-name"></h2>
+    <div id="scope" role="group" aria-label="Where to change the look">
+      <button id="this-screen" aria-pressed="true">This screen</button><button id="both-screens" aria-pressed="false">Both screens</button>
+    </div>
+    <p id="locked-note" class="tell" hidden>This item is locked.<button id="unlock">Unlock</button></p>
+    <p id="hidden-note" class="tell" hidden>This item is hidden on this screen.<button id="unhide">Show it</button></p>
+    <div id="panel-fields">
+    <section id="part-text"><h3>Text</h3>
+      <div class="grid"><label>Size<input id="text-size" type="number" step="1" min="1"></label><label>Weight<select id="text-weight"><option value="100">Thin</option><option value="200">Extra light</option><option value="300">Light</option><option value="400">Normal</option><option value="500">Medium</option><option value="600">Semi bold</option><option value="700">Bold</option><option value="800">Extra bold</option><option value="900">Black</option></select></label><label>Colour<input id="text-color" type="color"></label></div>
+    </section>
+    <section id="part-picture"><h3>Picture</h3>
+      <p id="picture-name" class="small" dir="auto"></p>
+      <button id="replace-picture">Replace picture</button>
+      <p id="drawing-note" class="small">This is a drawing inside the page's code, so it can't be replaced here. Leave a note for Claude instead.</p>
+    </section>
+    <section id="part-fill"><h3>Background</h3>
+      <div class="grid"><label>Colour<input id="fill-color" type="color"></label><label class="check"><input id="gradient" type="checkbox">Gradient</label></div>
+      <div id="gradient-more" class="grid"><label>Second colour<input id="gradient-to" type="color"></label><label>Direction<select id="gradient-angle"><option value="180">Down</option><option value="0">Up</option><option value="90">Right</option><option value="270">Left</option><option value="135">Down right</option><option value="225">Down left</option><option value="45">Up right</option><option value="315">Up left</option></select></label></div>
+      <label class="slide"><span>See-through<output id="fill-clear-value"></output></span><input id="fill-clear" type="range" min="0" max="100" step="1"></label>
+    </section>
+    <section id="part-glass"><h3>Glass</h3>
+      <label class="slide"><span>Blur what is behind<output id="blur-value"></output></span><input id="blur" type="range" min="0" max="40" step="1"></label>
+      <p id="blur-hint" class="small">To see the glass effect, also make the background see-through.</p>
+      <label class="slide"><span>Make the whole item see-through<output id="see-through-value"></output></span><input id="see-through" type="range" min="0" max="100" step="1"></label>
+    </section>
+    <section id="part-size"><h3>Size</h3>
+      <div class="grid"><label>Width<input id="width" type="number" step="1" min="1"></label><label>Height<input id="height" type="number" step="1" min="1"></label></div>
+    </section>
+    <section id="part-space"><h3>Spacing</h3>
+      <h4>Inside</h4>
+      <div class="grid"><label class="wide">All sides<input id="padding-all" type="number" step="1" placeholder="different"></label><label>Top<input id="padding-top" type="number" step="1" ></label><label>Bottom<input id="padding-bottom" type="number" step="1" ></label><label>Left<input id="padding-left" type="number" step="1" ></label><label>Right<input id="padding-right" type="number" step="1" ></label></div>
+      <h4>Outside</h4>
+      <div class="grid"><label class="wide">All sides<input id="margin-all" type="number" step="1" placeholder="different"></label><label>Top<input id="margin-top" type="number" step="1" ></label><label>Bottom<input id="margin-bottom" type="number" step="1" ></label><label>Left<input id="margin-left" type="number" step="1" ></label><label>Right<input id="margin-right" type="number" step="1" ></label></div>
+    </section>
+    <section id="part-border"><h3>Border and corners</h3>
+      <div class="grid"><label>Thickness<input id="border-width" type="number" step="1" min="0"></label><label>Colour<input id="border-color" type="color"></label><label>Line<select id="border-style"><option value="solid">Full</option><option value="dashed">Dashes</option><option value="dotted">Dots</option></select></label><label>Round corners<input id="radius" type="number" step="1" min="0"></label></div>
+    </section>
+    <section id="part-shadow"><h3>Shadow</h3>
+      <label class="check"><input id="shadow" type="checkbox">Show a shadow</label>
+      <div id="shadow-more">
+        <div class="grid"><label>Sideways<input id="shadow-x" type="number" step="1" ></label><label>Down<input id="shadow-y" type="number" step="1" ></label><label>Softness<input id="shadow-blur" type="number" step="1" min="0"></label><label>Colour<input id="shadow-color" type="color"></label></div>
+        <label class="slide"><span>See-through<output id="shadow-clear-value"></output></span><input id="shadow-clear" type="range" min="0" max="100" step="1"></label>
+      </div>
+    </section>
+    <button id="reset-item">Put this item back to the original</button>
+    </div>
+  </div>
+</aside>
 
 <section id="missing" aria-label="Files that were not found" hidden>
   <h2>Not in the folder you chose</h2>
@@ -64,17 +156,41 @@
       <button id="close-start" hidden>Cancel</button>
     </div>
     <p class="small">Chrome may ask if you want to “upload” the files. That is only its wording: they stay on this computer, and your originals are never changed.</p>
-    <p id="replace-note" hidden>Opening another page removes your changes to this one.</p>
     <p id="message" role="status" hidden></p>
+    <div id="recent" hidden>
+      <h2>Or continue where you stopped</h2>
+      <div id="recent-list"></div>
+    </div>
     <div id="choose-page" hidden>
       <h2>This folder has several pages. Which one?</h2>
       <div id="pages"></div>
     </div>
   </div>
 </section>
+<section id="export" role="dialog" aria-modal="true" aria-labelledby="export-title" hidden>
+  <div class="card">
+    <h1 id="export-title"></h1>
+    <p id="export-status" role="status"></p>
+    <pre id="export-text" dir="auto" tabindex="0"></pre>
+    <div class="row">
+      <button id="export-copy" class="main">Copy again</button>
+      <button id="export-json">Save the JSON file</button>
+      <button id="export-pictures">Save the new pictures</button>
+    </div>
+    <p id="export-how" class="small">Paste the text in Claude, in the chat of your website's project. For many changes, also attach the JSON file: it has the same list with every detail.</p>
+    <h2>Save a picture of the page (PNG)</h2>
+    <div class="row">
+      <button id="png-computer">Computer screen</button>
+      <button id="png-phone">Phone screen</button>
+      <button id="export-close" class="end">Close</button>
+    </div>
+  </div>
+</section>
+<div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-again">Start again from the original</button><button id="toast-close">OK</button></div>
 <div id="drop" aria-hidden="true">Drop the folder to open it</div>
 <input id="folder" type="file" webkitdirectory multiple tabindex="-1" aria-hidden="true">
 <input id="files" type="file" multiple hidden>
+<input id="picture" type="file" accept="image/*" hidden>
 
 <script>/*GLUE*/</script>
 <script>

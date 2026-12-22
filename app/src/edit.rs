@@ -20,6 +20,8 @@ pub enum Act {
     #[default]
     Nothing,
     Pan { x: f64, y: f64 },
+    /// Pressed to put a new item here.
+    Place { x: f64, y: f64 },
     /// Pressed, but not moved far enough to be sure it is a drag.
     Press { x: f64, y: f64, on_pick: bool, straight: bool },
     Move(Drag),
@@ -57,23 +59,42 @@ impl App {
         self.element(self.pick.get()?)
     }
 
-    fn element(&self, p: Pick) -> Option<Element> {
+    pub fn element(&self, p: Pick) -> Option<Element> {
         item::find(&self.page_doc(p.screen)?, p.id)
     }
 
     /// Screen and position inside its page, for a point on the canvas.
-    fn locate(&self, px: f64, py: f64) -> Option<(usize, f64, f64)> {
+    pub fn locate(&self, px: f64, py: f64) -> Option<(usize, f64, f64)> {
         let v = self.view.get();
         let (x, y) = ((px - v.x) / v.zoom, (py - v.y) / v.zoom);
         let frames = self.frames.borrow();
-        let i = frames.iter().position(|f| x >= f.x && x < f.x + f.vp.w && y >= 0.0 && y < f.height.get())?;
-        Some((i, x - frames[i].x, y))
+        let i = frames.iter().position(|f| x >= f.x.get() && x < f.x.get() + f.vp.w && y >= 0.0 && y < f.height.get())?;
+        Some((i, x - frames[i].x.get(), y))
     }
 
     pub fn select(&self, pick: Option<Pick>) {
         self.pick.set(pick);
         self.hover.set(None);
+        if let Some(p) = pick {
+            self.active.set(p.screen);
+        }
+        self.refresh();
         self.draw();
+    }
+
+    /// The items under a point. Locked items, and everything in them, are left out.
+    fn path(&self, doc: &Document, x: f64, y: f64) -> Vec<Element> {
+        let mut path = item::path(doc, x, y);
+        let locked = &self.changes.borrow().locked;
+        if let Some(i) = path.iter().position(|e| item::id(e).is_some_and(|i| locked.contains(&i))) {
+            path.truncate(i);
+        }
+        path
+    }
+
+    /// Can't be moved, resized or typed in.
+    pub fn still(&self, p: Pick) -> bool {
+        self.changes.borrow().locked.contains(&p.id) || self.element(p).is_none_or(|e| item::is_body(&e) || item::css(&e, "display") == "none")
     }
 
     fn select_el(&self, screen: usize, el: Option<Element>) {
@@ -83,7 +104,7 @@ impl App {
     fn click_at(&self, px: f64, py: f64, straight: bool) {
         let Some((screen, x, y)) = self.locate(px, py) else { return self.select(None) };
         let Some(doc) = self.page_doc(screen) else { return };
-        let path = item::path(&doc, x, y);
+        let path = self.path(&doc, x, y);
         let current = self.pick.get().filter(|p| p.screen == screen).and_then(|p| self.element(p));
         self.select_el(screen, if straight { path.last().cloned() } else { item::click(&path, current.as_ref()) });
     }
@@ -94,7 +115,7 @@ impl App {
             return self.start_typing(Some((x, y)));
         }
         let Some(doc) = self.page_doc(screen) else { return };
-        if let Some(el) = item::deeper(&item::path(&doc, x, y), &current) {
+        if let Some(el) = item::deeper(&self.path(&doc, x, y), &current) {
             self.select_el(screen, Some(el));
         }
     }
@@ -135,6 +156,22 @@ impl App {
         } else {
             old.new = value.to_string();
             let _ = own.set_property_with_priority(name, value, "important");
+            // The browser may write the value in another way. If the result is the old look, nothing changed.
+            // Sizes and places are different: several of them work together, and one alone may not show yet.
+            let alone = ["color", "background", "border", "font", "opacity", "box-shadow", "padding", "margin", "backdrop"].iter().any(|p| name.starts_with(p));
+            if alone && item::css(&el, name) == old.old {
+                let inline = old.inline.clone();
+                changes.styles.remove(&key);
+                put_inline(&el, name, &inline);
+            }
+        }
+    }
+
+    /// Put one property back to the original.
+    pub fn unset(&self, p: Pick, name: &str) {
+        let gone = self.changes.borrow_mut().styles.remove(&(p.screen, p.id, name.to_string()));
+        if let (Some(c), Some(el)) = (gone, self.element(p)) {
+            put_inline(&el, name, &c.inline);
         }
     }
 
@@ -173,7 +210,7 @@ impl App {
 
     /// Give an item this size on screen. Some pages hold sizes back with other rules, so those are
     /// loosened, but only when needed.
-    fn set_size(&self, p: Pick, w: Option<f64>, h: Option<f64>) {
+    pub fn set_size(&self, p: Pick, w: Option<f64>, h: Option<f64>) {
         let Some(el) = self.element(p) else { return };
         if item::css(&el, "display") == "inline" && !matches!(el.local_name().as_str(), "img" | "svg" | "video" | "iframe" | "canvas" | "input") {
             self.set_style(p, "display", "inline-block");
@@ -217,6 +254,8 @@ impl App {
         let handle = target.and_then(|t| t.get_attribute("data-pull"));
         let act = if e.button() == 1 || self.space.get() {
             Act::Pan { x, y }
+        } else if self.tool.borrow().is_some() {
+            Act::Place { x, y }
         } else if let Some(h) = handle {
             match self.start_drag(x, y) {
                 Some(d) => {
@@ -235,11 +274,14 @@ impl App {
     fn over_pick(&self, px: f64, py: f64) -> bool {
         let (Some(p), Some(el), Some((screen, x, y))) = (self.pick.get(), self.picked(), self.locate(px, py)) else { return false };
         let r = item::rect(&el);
-        p.screen == screen && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+        !self.still(p) && p.screen == screen && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
     }
 
     fn start_drag(&self, x: f64, y: f64) -> Option<Drag> {
         let (p, el) = (self.pick.get()?, self.picked()?);
+        if self.still(p) {
+            return None;
+        }
         // Line up with neighbours, with the groups around the item, and with parts of its neighbours.
         let mut others = vec![];
         let mut here = el.clone();
@@ -302,8 +344,9 @@ impl App {
         }
         let mut lines = vec![];
         match &mut act {
+            Act::Nothing if self.tool.borrow().is_some() => self.show_spot(x, y),
             Act::Nothing => self.hover_at(x, y),
-            Act::Press { .. } => {}
+            Act::Press { .. } | Act::Place { .. } => {}
             Act::Pan { x: ox, y: oy } => {
                 let mut v = self.view.get();
                 v.x += x - *ox;
@@ -422,7 +465,17 @@ impl App {
         self.guides.borrow_mut().clear();
         match self.act.take() {
             Act::Press { x, y, straight, .. } if e.button() == 0 => self.click_at(x, y, straight),
-            Act::Move(_) | Act::Resize(..) => self.refit(),
+            Act::Place { x, y } => return self.use_tool(x, y),
+            Act::Move(d) | Act::Resize(d, _) => {
+                if let Some(p) = self.pick.get().filter(|_| self.both.get()) {
+                    // "Both screens" is on: give the other screen the same values.
+                    let mine = self.changes.borrow().of(p.screen, p.id);
+                    for (name, c) in mine.iter().filter(|m| !d.before.contains(m)) {
+                        self.scope().into_iter().filter(|o| o.screen != p.screen).for_each(|o| self.set_style(o, name, &c.new));
+                    }
+                }
+                return self.done("");
+            }
             _ => {}
         }
         self.draw();
@@ -443,7 +496,7 @@ impl App {
 
     fn hover_at(&self, px: f64, py: f64) {
         let found = self.locate(px, py).filter(|_| self.typing.borrow().is_none()).and_then(|(screen, x, y)| {
-            let path = item::path(&self.page_doc(screen)?, x, y);
+            let path = self.path(&self.page_doc(screen)?, x, y);
             let current = self.pick.get().filter(|p| p.screen == screen).and_then(|p| self.element(p));
             Some(Pick { screen, id: item::id(&item::click(&path, current.as_ref())?)? })
         });
@@ -452,7 +505,7 @@ impl App {
     }
 
     /// After a change, frames may need to become taller or shorter.
-    fn refit(&self) {
+    pub fn refit(&self) {
         for i in 0..self.frames.borrow().len() {
             self.measure(i);
         }
@@ -475,15 +528,20 @@ impl App {
                 }
                 return true;
             }
+            "Delete" | "Backspace" => {
+                self.delete();
+                return true;
+            }
             "Enter" => {
                 if self.picked().is_some_and(|el| item::is_text(&el)) { self.start_typing(None) } else { self.go_inside() }
                 return true;
             }
             _ => return false,
         };
-        self.move_by(p, dx, dy);
-        self.refit();
-        self.draw();
+        if !self.still(p) {
+            self.scope().into_iter().for_each(|p| self.move_by(p, dx, dy));
+            self.done("move");
+        }
         true
     }
 
@@ -492,11 +550,11 @@ impl App {
     pub fn start_typing(self: &Rc<Self>, at: Option<(f64, f64)>) {
         self.stop_typing();
         let (Some(p), Some(el)) = (self.pick.get(), self.picked()) else { return };
-        if !item::is_text(&el) {
+        if !item::is_text(&el) || self.still(p) {
             return;
         }
         let own = item::html(&el).style();
-        let before_html = el.inner_html();
+        let before_html = self.plain_html(p.screen, &el);
         // Show line ends while typing; on the page they become real line breaks.
         let kept = match item::css(&el, "white-space").as_str() {
             "pre" | "pre-wrap" | "break-spaces" => None,
@@ -508,7 +566,7 @@ impl App {
             item::tidy(&el);
             let _ = own.set_property_with_priority("white-space", v, "important");
         }
-        let before_tidy = el.inner_html();
+        let before_tidy = self.plain_html(p.screen, &el);
         let _ = el.set_attribute("contenteditable", "plaintext-only");
         {
             let frames = self.frames.borrow();
@@ -541,7 +599,7 @@ impl App {
         if let Some(el) = self.element(t.pick) {
             let _ = el.remove_attribute("contenteditable");
             put_inline(&el, "white-space", &t.white_space);
-            let typed = el.inner_html();
+            let typed = self.plain_html(t.pick.screen, &el);
             if typed == t.before_tidy {
                 item::put_html(&el, &t.before_html);
             } else {
@@ -553,8 +611,20 @@ impl App {
             let _ = f.iframe.class_list().remove_1("typing");
         }
         let _ = self.stage.focus();
-        self.refit();
-        self.draw();
+        self.done("");
+    }
+
+    /// What is inside an item, without the look changes of this screen.
+    fn plain_html(&self, screen: usize, el: &Element) -> String {
+        let Ok(copy) = el.clone_node_with_deep(true) else { return el.inner_html() };
+        let copy: Element = copy.unchecked_into();
+        let changes = self.changes.borrow();
+        for id in item::all_ids(&copy).into_iter().skip(1) {
+            if let Ok(Some(part)) = copy.query_selector(&format!("[data-nudge=\"{id}\"]")) {
+                changes.of(screen, id).iter().for_each(|(n, c)| put_inline(&part, n, &c.inline));
+            }
+        }
+        copy.inner_html()
     }
 
     /// The words are the same on every screen, so change them everywhere.
@@ -568,7 +638,9 @@ impl App {
             old_html
         } else {
             item::line_breaks(el);
-            let new_html = el.inner_html();
+            drop(changes);
+            let new_html = self.plain_html(t.pick.screen, el);
+            changes = self.changes.borrow_mut();
             changes.texts.insert(id, TextChange { old_html, new_html: new_html.clone(), old_tidy });
             new_html
         };
@@ -593,6 +665,15 @@ impl App {
                 app.stop_typing();
                 let (px, py) = app.on_canvas(screen, e.client_x() as f64, e.client_y() as f64);
                 app.click_at(px, py, false);
+            }
+        });
+        // A picture that has just loaded can change the height of the page.
+        let app = self.clone();
+        on_capture(&doc, "load", move |e| {
+            // Only pictures: style sheets also report here, and measuring the page changes one.
+            if e.target().is_some_and(|t| t.unchecked_ref::<Element>().local_name() == "img") {
+                app.refit();
+                app.draw();
             }
         });
         for name in ["click", "submit", "dragstart", "drop"] {
@@ -632,9 +713,9 @@ impl App {
         });
     }
 
-    fn on_canvas(&self, screen: usize, x: f64, y: f64) -> (f64, f64) {
+    pub fn on_canvas(&self, screen: usize, x: f64, y: f64) -> (f64, f64) {
         let v = self.view.get();
-        (v.x + (self.frames.borrow()[screen].x + x) * v.zoom, v.y + y * v.zoom)
+        (v.x + (self.frames.borrow()[screen].x.get() + x) * v.zoom, v.y + y * v.zoom)
     }
 
     // ---- drawing outlines -----------------------------------------------------------------
@@ -663,14 +744,17 @@ impl App {
             place("hover", r);
         }
 
-        let pick = self.pick.get().and_then(seen);
+        let pick = self.pick.get().and_then(seen).filter(|p| p.1.w > 0.0 || p.1.h > 0.0);
         self.show("pick", pick.is_some());
         self.show("size", pick.is_some() && !typing);
-        self.show("tools", pick.is_some() && (!busy || matches!(*act, Act::Pan { .. })));
+        let still = self.pick.get().is_some_and(|p| self.still(p));
+        let page = pick.as_ref().is_some_and(|p| item::is_body(&p.2));
+        self.show("tools", pick.is_some() && !page && self.tool.borrow().is_none() && (!busy || matches!(*act, Act::Pan { .. })));
         if let Some((real, r, el)) = pick {
             place("pick", r);
             let list = self.el("pick").class_list();
             let _ = list.toggle_with_force("typing", typing);
+            let _ = list.toggle_with_force("still", still);
             let _ = list.toggle_with_force("narrow", r.w < 40.0);
             let _ = list.toggle_with_force("flat", r.h < 40.0);
             let _ = list.toggle_with_force("tiny", r.w < 28.0 || r.h < 28.0);
@@ -682,7 +766,7 @@ impl App {
             let text = item::is_text(&el);
             self.el("item-name").set_text_content(Some(item::name(&el)));
             self.show("item-name", !typing);
-            self.show("edit-text", text && !typing);
+            self.show("edit-text", text && !typing && !still);
             self.show("go-inside", !typing && item::first_inside(&el).is_some());
             self.show("go-out", !typing && item::parent(&el).is_some());
             self.show("done", typing);
@@ -711,7 +795,7 @@ impl App {
     }
 }
 
-fn put_inline(el: &Element, name: &str, (value, priority): &(String, String)) {
+pub fn put_inline(el: &Element, name: &str, (value, priority): &(String, String)) {
     let own = item::html(el).style();
     if value.is_empty() {
         let _ = own.remove_property(name);
@@ -721,4 +805,10 @@ fn put_inline(el: &Element, name: &str, (value, priority): &(String, String)) {
     } else {
         let _ = own.set_property_with_priority(name, value, priority);
     }
+}
+
+fn on_capture(target: &EventTarget, name: &str, mut f: impl FnMut(Event) + 'static) {
+    let c = wasm_bindgen::closure::Closure::<dyn FnMut(Event)>::new(move |e| f(e));
+    let _ = target.add_event_listener_with_callback_and_bool(name, c.as_ref().unchecked_ref(), true);
+    c.forget();
 }

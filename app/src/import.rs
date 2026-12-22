@@ -3,7 +3,9 @@
 use crate::css::{self, Kind, Viewport};
 use crate::files::{self, Index};
 use js_sys::{futures::JsFuture, Array, Uint8Array};
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Blob, BlobPropertyBag, Document, DomParser, Element, SupportedType, TextDecoder, Url};
 
@@ -16,6 +18,8 @@ pub const OWN: &str = "noscript{display:none!important}*,*::before,*::after{tran
 
 pub enum Source {
     File(web_sys::File),
+    /// From work that was saved in the browser.
+    Kept(Uint8Array),
     Built(&'static [u8]),
 }
 
@@ -23,17 +27,21 @@ pub struct FileSet {
     pub paths: Vec<String>,
     index: Index,
     sources: Vec<Source>,
+    /// The files this page really needs, so only those are saved.
+    used: RefCell<BTreeSet<usize>>,
 }
 
 impl FileSet {
     pub fn new(list: Vec<(String, Source)>) -> Self {
         let (paths, sources): (Vec<_>, Vec<_>) = list.into_iter().unzip();
-        FileSet { index: Index::new(paths.clone()), paths, sources }
+        FileSet { index: Index::new(paths.clone()), paths, sources, used: RefCell::default() }
     }
 
-    async fn bytes(&self, i: usize) -> Result<Vec<u8>, JsValue> {
+    pub async fn bytes(&self, i: usize) -> Result<Vec<u8>, JsValue> {
+        self.used.borrow_mut().insert(i);
         match &self.sources[i] {
             Source::Built(b) => Ok(b.to_vec()),
+            Source::Kept(b) => Ok(b.to_vec()),
             Source::File(f) => {
                 let buffer: JsValue = JsFuture::from(f.array_buffer()).await?.into();
                 Ok(Uint8Array::new(&buffer).to_vec())
@@ -81,8 +89,13 @@ pub struct Page {
     pub title: String,
     pub file: String,
     pub missing: Vec<Missing>,
+    /// The same page gives the same key, so earlier work on it can be found.
+    pub key: String,
+    /// The internet address Chrome wrote into the saved file.
+    pub address: Option<String>,
+    which: usize,
     doc: Document,
-    set: std::rc::Rc<FileSet>,
+    set: Rc<FileSet>,
     sheets: Vec<Sheet>,
     inline: Vec<(Element, String)>,
     medias: Vec<(Element, String)>,
@@ -125,14 +138,95 @@ fn web_fonts(url: &str) -> Vec<String> {
         .collect()
 }
 
+fn fingerprint(s: &str) -> u64 {
+    s.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+/// "<!-- saved from url=(0024)https://example.com/shop -->"
+fn saved_from(html: &str) -> Option<String> {
+    let start = html.get(..html.char_indices().nth(2000).map_or(html.len(), |c| c.0))?;
+    let rest = start.split_once("saved from url=(")?.1.split_once(')')?.1;
+    let url = rest.split_whitespace().next()?.trim_end_matches("-->");
+    url.starts_with("http").then(|| url.to_string())
+}
+
 impl Page {
-    pub async fn open(set: std::rc::Rc<FileSet>, which: usize) -> Result<Page, JsValue> {
+    /// The files to keep when saving, always in the same order.
+    pub fn used(&self) -> Vec<usize> {
+        self.set.used.borrow().iter().copied().collect()
+    }
+
+    /// This page's place in that list.
+    pub fn which(&self) -> usize {
+        self.used().iter().position(|i| *i == self.which).unwrap_or(0)
+    }
+
+    /// Pictures in memory: their place in the list of kept files, and their address.
+    pub fn pictures(&self) -> Vec<(usize, &str)> {
+        let used = self.used();
+        let one = |(k, u): (&(usize, Kind), &'_ String)| (k.1 == Kind::Picture).then(|| used.iter().position(|i| *i == k.0)).flatten().zip(Some(u.len())).map(|p| (p.0, k.0));
+        self.assets.iter().filter_map(one).map(|(at, i)| (at, self.assets[&(i, Kind::Picture)].as_str())).collect()
+    }
+
+    pub fn asset(&self, url: &str) -> Option<(Rc<FileSet>, usize)> {
+        self.assets.iter().find(|(_, u)| *u == url).map(|(k, _)| (self.set.clone(), k.0))
+    }
+
+    /// The file name of a picture in memory, as seen from the page: "images/mug.svg".
+    pub fn asset_name(&self, url: &str) -> Option<String> {
+        let (set, i) = self.asset(url)?;
+        let path = set.paths[i].as_str();
+        let base = files::dir(&self.file);
+        Some(path.strip_prefix(base).unwrap_or(path).trim_start_matches('/').to_string())
+    }
+
+    /// The number of the last item in the original page.
+    pub fn last_id(&self) -> u32 {
+        self.doc.query_selector_all("*").map_or(0, |l| l.length())
+    }
+
+    /// An item as it was in the original page, and a CSS selector that finds only it.
+    pub fn source(&self, id: u32) -> Option<(Element, String)> {
+        let el = self.doc.query_selector(&format!("[data-nudge=\"{id}\"]")).ok()??;
+        let only = |s: &str| self.doc.query_selector_all(s).is_ok_and(|l| l.length() == 1);
+        let mut path = String::new();
+        let mut at = el.clone();
+        loop {
+            let tag = at.local_name();
+            let own = at.get_attribute("id").filter(|i| !i.is_empty()).map(|i| format!("#{}", web_sys::css::escape(&i)));
+            let class = at.get_attribute("class").unwrap_or_default();
+            let names: String = class.split_whitespace().map(|c| format!(".{}", web_sys::css::escape(c))).collect();
+            let named = format!("{tag}{names}");
+            for start in own.into_iter().chain([named]) {
+                let try_ = format!("{start}{path}");
+                if only(&try_) {
+                    return Some((el, try_));
+                }
+            }
+            let mut n = 1;
+            let mut before = at.previous_element_sibling();
+            while let Some(b) = before {
+                n += (b.local_name() == tag) as u32;
+                before = b.previous_element_sibling();
+            }
+            path = format!(" > {tag}:nth-of-type({n}){path}");
+            match at.parent_element() {
+                Some(p) => at = p,
+                None => return Some((el, path.trim_start_matches(" > ").to_string())),
+            }
+        }
+    }
+
+    pub async fn open(set: Rc<FileSet>, which: usize) -> Result<Page, JsValue> {
         let file = set.paths[which].clone();
         let base = files::dir(&file).to_string();
         let html = set.text(which).await?;
         let doc = DomParser::new()?.parse_from_string(&html, SupportedType::TextHtml)?;
         let mut page = Page {
             title: doc.title(),
+            key: format!("{file}|{:016x}", fingerprint(&html)),
+            address: saved_from(&html),
+            which,
             file,
             missing: vec![],
             doc,
@@ -334,7 +428,7 @@ impl Page {
         Ok(())
     }
 
-    fn asset(&self, base: &str, kind: Kind, url: &str) -> Option<String> {
+    fn asset_for(&self, base: &str, kind: Kind, url: &str) -> Option<String> {
         self.assets.get(&(self.set.index.find(base, url)?, kind)).cloned()
     }
 
@@ -343,7 +437,7 @@ impl Page {
         const XLINK: &str = "http://www.w3.org/1999/xlink";
         for el in all(&self.doc, "img, source, video, audio, track, input[src], image, [background], [poster]") {
             let tag = el.local_name();
-            let get = |url: &str| if files::is_inline(url) { Some(url.to_string()) } else { self.asset(base, Kind::Picture, url) };
+            let get = |url: &str| if files::is_inline(url) { Some(url.to_string()) } else { self.asset_for(base, Kind::Picture, url) };
             let mut lost = vec![];
             for n in ["src", "poster", "background"] {
                 let Some(url) = attr(&el, n) else { continue };
@@ -400,7 +494,7 @@ impl Page {
 
     fn finish_css(&self, text: &str, base: &str, vp: Viewport, open: &mut Vec<usize>) -> String {
         let open = std::cell::RefCell::new(open);
-        css::rewrite(text, vp, &|kind, url| self.asset(base, kind, url), &|url| {
+        css::rewrite(text, vp, &|kind, url| self.asset_for(base, kind, url), &|url| {
             let i = self.set.index.find(base, url)?;
             // Two stylesheets that import each other must not loop forever.
             if open.borrow().contains(&i) {

@@ -1,11 +1,21 @@
+mod add;
 pub mod changes;
+pub mod color;
 pub mod css;
+pub mod describe;
 mod edit;
+mod export;
 pub mod files;
 pub mod import;
 mod item;
+pub mod json;
+mod layers;
+mod panel;
+mod png;
 mod sample;
+mod save;
 pub mod snap;
+mod state;
 mod ui;
 pub mod view;
 

@@ -44,7 +44,7 @@ const jobs = {
     for (let i = 0; i < 40; i++) await t.js("document.getElementById('zoom-out').click()"); const small = await t.js(T);
     check("zoom stops at 800% and 5%", big.includes("scale(8)") && small.includes("scale(0.05)"), big + small);
     await t.js("document.getElementById('fit').click()"); const r = JSON.parse(await t.js("JSON.stringify([...document.querySelectorAll('.frame')].map(f=>f.getBoundingClientRect()))"));
-    check("both screens fit in the window", r[0].left >= 0 && r[1].right <= 1440, JSON.stringify(r));
+    check("both screens fit in the window", r[0].left >= 264 && r[1].right <= 1704, JSON.stringify(r));
     await t.s("Emulation.setDeviceMetricsOverride", { width: 800, height: 700, deviceScaleFactor: 1, mobile: false }); await sleep(200); await t.shot("4-small-window");
     check("no errors in the app", !t.log.length, t.log.join()); check("sample: no internet requests", !t.net.length, t.net.join());
   },

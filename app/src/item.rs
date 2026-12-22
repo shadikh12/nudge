@@ -247,3 +247,48 @@ pub fn line_breaks(el: &Element) {
 pub fn html(el: &Element) -> HtmlElement {
     el.clone().unchecked_into()
 }
+
+/// The numbers of the items directly inside.
+pub fn ids(el: &Element) -> Vec<u32> {
+    children(el).iter().filter_map(id).collect()
+}
+
+/// The numbers of an item and everything in it, in page order.
+pub fn all_ids(el: &Element) -> Vec<u32> {
+    let list = el.query_selector_all("[data-nudge]").unwrap();
+    id(el).into_iter().chain((0..list.length()).filter_map(|i| id(list.item(i)?.unchecked_ref()))).collect()
+}
+
+/// The first words of an item, on one line.
+pub fn words(el: &Element, most: usize) -> String {
+    fn collect(n: &Node, out: &mut String, most: usize) {
+        const JOINED: [&str; 12] = ["b", "i", "em", "strong", "span", "u", "s", "small", "sub", "sup", "mark", "bdi"];
+        let list = n.child_nodes();
+        for c in (0..list.length()).filter_map(|i| list.item(i)) {
+            if out.len() > most * 8 {
+                return;
+            }
+            if c.node_type() == Node::TEXT_NODE {
+                out.push_str(&c.node_value().unwrap_or_default());
+            } else if c.node_type() == Node::ELEMENT_NODE {
+                let name = c.unchecked_ref::<Element>().local_name();
+                if matches!(name.as_str(), "script" | "style" | "template" | "noscript") {
+                    continue;
+                }
+                // "Shop" and "Contact" next to each other in a menu are two words.
+                let apart = !JOINED.contains(&name.as_str());
+                if apart {
+                    out.push(' ');
+                }
+                collect(&c, out, most);
+                if apart {
+                    out.push(' ');
+                }
+            }
+        }
+    }
+    let mut text = String::new();
+    collect(el, &mut text, most);
+    let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > most { one.chars().take(most).collect::<String>().trim_end().to_string() + "…" } else { one }
+}
