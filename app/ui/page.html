@@ -16,12 +16,26 @@
   <button id="missing-button" class="note" hidden></button>
 </header>
 
-<main id="stage">
+<main id="stage" tabindex="0" aria-label="Your page">
   <div id="world"></div>
   <div id="labels"></div>
+  <div id="guides"></div>
+  <div id="hover" hidden></div>
+  <div id="pick" hidden>
+    <i data-pull="n"></i><i data-pull="s"></i><i data-pull="w"></i><i data-pull="e"></i>
+    <i data-pull="nw" class="corner"></i><i data-pull="ne" class="corner"></i><i data-pull="sw" class="corner"></i><i data-pull="se" class="corner"></i>
+  </div>
+  <div id="size" hidden></div>
+  <div id="tools" role="group" aria-label="Selected item" hidden>
+    <strong id="item-name"></strong>
+    <button id="edit-text">Edit text</button>
+    <button id="go-inside">Go inside</button>
+    <button id="go-out">Go out</button>
+    <button id="done" class="main">Done</button>
+  </div>
 </main>
 
-<p id="hint" hidden>Drag to move around. Hold Ctrl and scroll to zoom.</p>
+<p id="hint" hidden>Click to select, double-click to go inside. Drag a selected item to move it, or drag anywhere else to look around.</p>
 <div id="zoom" role="group" aria-label="Zoom" hidden>
   <button id="zoom-out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
   <button id="zoom-real" title="Show at real size (100%)">100%</button>
@@ -50,6 +64,7 @@
       <button id="close-start" hidden>Cancel</button>
     </div>
     <p class="small">Chrome may ask if you want to “upload” the files. That is only its wording: they stay on this computer, and your originals are never changed.</p>
+    <p id="replace-note" hidden>Opening another page removes your changes to this one.</p>
     <p id="message" role="status" hidden></p>
     <div id="choose-page" hidden>
       <h2>This folder has several pages. Which one?</h2>

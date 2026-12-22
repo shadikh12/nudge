@@ -10,6 +10,10 @@ use web_sys::{Blob, BlobPropertyBag, Document, DomParser, Element, SupportedType
 /// The frame may only use what is already inside it. This blocks the internet and all scripts.
 const SAFETY: &str = "default-src 'none'; img-src blob: data:; media-src blob: data:; font-src data:; style-src 'unsafe-inline'";
 
+/// Rules Nudge adds to its copy. Slow colour or size transitions are off, so edits show at once.
+pub const OWN: &str = "noscript{display:none!important}*,*::before,*::after{transition:none!important}\
+[contenteditable]{outline:0!important;user-select:text!important;cursor:text!important}";
+
 pub enum Source {
     File(web_sys::File),
     Built(&'static [u8]),
@@ -433,7 +437,7 @@ impl Page {
             }
         });
         Ok(format!(
-            "{doctype}{}<meta http-equiv=\"Content-Security-Policy\" content=\"{SAFETY}\"><style data-nudge-own>noscript{{display:none!important}}</style>{}",
+            "{doctype}{}<meta http-equiv=\"Content-Security-Policy\" content=\"{SAFETY}\"><style data-nudge-own>{OWN}</style>{}",
             &root[..split],
             &root[split..]
         ))

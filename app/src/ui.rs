@@ -1,7 +1,10 @@
 //! The screen: buttons, canvas, opening files.
 
 use crate::css::Viewport;
-use crate::import::{FileSet, Missing, Page, Source};
+use crate::changes::Changes;
+use crate::edit::{Act, Pick, Typing};
+use crate::import::{FileSet, Missing, Page, Source, OWN};
+use crate::snap::Guide;
 use crate::{sample, view::View};
 use js_sys::{futures::spawn_local, Reflect};
 use std::cell::{Cell, RefCell};
@@ -13,31 +16,38 @@ const GAP: f64 = 120.0;
 const SCREENS: [(&str, Viewport); 2] =
     [("Computer", Viewport { w: 1280.0, h: 800.0 }), ("Phone", Viewport { w: 390.0, h: 844.0 })];
 
-struct Frame {
-    vp: Viewport,
-    x: f64,
-    height: Cell<f64>,
+pub struct Frame {
+    pub vp: Viewport,
+    pub x: f64,
+    pub height: Cell<f64>,
     holder: HtmlElement,
     label: HtmlElement,
-    iframe: HtmlIFrameElement,
+    pub iframe: HtmlIFrameElement,
 }
 
 pub struct App {
-    doc: Document,
-    stage: HtmlElement,
+    pub doc: Document,
+    pub stage: HtmlElement,
     world: HtmlElement,
-    view: Cell<View>,
+    pub view: Cell<View>,
     /// True until the person moves the canvas, so resizing the window can fit it again.
     fitted: Cell<bool>,
-    frames: RefCell<Vec<Frame>>,
+    pub frames: RefCell<Vec<Frame>>,
     page: RefCell<Option<Page>>,
     files: RefCell<Option<Rc<FileSet>>>,
-    drag: Cell<Option<(i32, f64, f64)>>,
+    pub pick: Cell<Option<Pick>>,
+    pub hover: Cell<Option<Pick>>,
+    pub act: RefCell<Act>,
+    pub guides: RefCell<Vec<Guide>>,
+    pub typing: RefCell<Option<Typing>>,
+    pub changes: RefCell<Changes>,
+    /// The space bar is held: dragging moves the canvas, whatever is under the mouse.
+    pub space: Cell<bool>,
     /// Counts "something is over the window" events, to know when dragging has really stopped.
     drags: Cell<u32>,
 }
 
-fn on<E: JsCast + 'static>(target: &EventTarget, name: &str, f: impl FnMut(E) + 'static) {
+pub fn on<E: JsCast + 'static>(target: &EventTarget, name: &str, f: impl FnMut(E) + 'static) {
     let mut f = f;
     let c = Closure::<dyn FnMut(Event)>::new(move |e: Event| f(e.unchecked_into()));
     // "passive: false" lets us stop Chrome from zooming its own window.
@@ -59,7 +69,13 @@ pub fn start() {
         frames: RefCell::default(),
         page: RefCell::default(),
         files: RefCell::default(),
-        drag: Cell::new(None),
+        pick: Cell::new(None),
+        hover: Cell::new(None),
+        act: RefCell::default(),
+        guides: RefCell::default(),
+        typing: RefCell::default(),
+        changes: RefCell::default(),
+        space: Cell::new(false),
         drags: Cell::new(0),
     });
     app.connect_buttons();
@@ -68,11 +84,11 @@ pub fn start() {
 }
 
 impl App {
-    fn el(&self, id: &str) -> HtmlElement {
+    pub fn el(&self, id: &str) -> HtmlElement {
         self.doc.get_element_by_id(id).unwrap().unchecked_into()
     }
 
-    fn show(&self, id: &str, on: bool) {
+    pub fn show(&self, id: &str, on: bool) {
         self.el(id).set_hidden(!on);
     }
 
@@ -82,7 +98,11 @@ impl App {
     }
 
     fn connect_buttons(self: &Rc<Self>) {
-        self.click("open", |a| a.show("start", true));
+        self.click("open", |a| {
+            a.stop_typing();
+            a.show("replace-note", !a.changes.borrow().is_empty());
+            a.show("start", true);
+        });
         self.click("close-start", |a| a.show("start", false));
         self.click("choose-folder", |a| a.el("folder").click());
         self.click("choose-files", |a| a.el("files").click());
@@ -91,6 +111,10 @@ impl App {
         self.click("zoom-out", |a| a.zoom_middle(a.view.get().step(false)));
         self.click("zoom-real", |a| a.zoom_middle(1.0));
         self.click("fit", |a| a.fit());
+        self.click("go-out", |a| a.go_out());
+        self.click("go-inside", |a| a.go_inside());
+        self.click("edit-text", |a| a.start_typing(None));
+        self.click("done", |a| a.stop_typing());
         self.click("missing-button", |a| {
             let hidden = a.el("missing").has_attribute("hidden");
             a.show("missing", hidden);
@@ -117,10 +141,23 @@ impl App {
         }
         let app = self.clone();
         on::<KeyboardEvent>(&self.doc, "keydown", move |e| {
-            if e.key() == "Escape" {
+            let start_open = !app.el("start").has_attribute("hidden");
+            if e.key() == "Escape" && (start_open || !app.el("missing").has_attribute("hidden")) {
                 app.show("missing", false);
                 if app.page.borrow().is_some() {
                     app.show("start", false);
+                }
+                return;
+            }
+            // Keys for the canvas, unless a button is in use.
+            let on_button = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.local_name() == "button");
+            if !start_open && !e.ctrl_key() && !e.meta_key() && !e.alt_key() && !on_button {
+                if e.key() == " " {
+                    app.space.set(true);
+                    let _ = app.stage.class_list().add_1("hand");
+                    e.prevent_default();
+                } else if app.key(&e) {
+                    e.prevent_default();
                 }
             }
             if e.ctrl_key() || e.meta_key() {
@@ -137,54 +174,69 @@ impl App {
 
     fn connect_canvas(self: &Rc<Self>) {
         let app = self.clone();
+        on::<KeyboardEvent>(&self.doc, "keyup", move |e| {
+            if e.key() == " " {
+                app.space.set(false);
+                let _ = app.stage.class_list().remove_1("hand");
+            }
+        });
+        // Changes are not saved yet, so Chrome asks before closing or reloading.
+        let app = self.clone();
+        on::<Event>(&window().unwrap(), "beforeunload", move |e| {
+            if !app.changes.borrow().is_empty() || app.typing.borrow().is_some() {
+                e.prevent_default();
+            }
+        });
+        let app = self.clone();
         on::<WheelEvent>(&self.stage, "wheel", move |e| {
             e.prevent_default();
-            let unit = match e.delta_mode() {
-                1 => 16.0,
-                2 => 400.0,
-                _ => 1.0,
-            };
-            let (dx, dy) = (e.delta_x() * unit, e.delta_y() * unit);
-            let mut v = app.view.get();
-            if e.ctrl_key() || e.meta_key() {
-                // Mouse wheels send big jumps and touchpads tiny ones; this keeps both smooth.
-                let (px, py) = app.point(&e);
-                v = v.zoom_at(px, py, v.zoom * (-dy.clamp(-60.0, 60.0) * 0.005).exp());
-            } else if e.shift_key() && dx == 0.0 {
-                v.x -= dy;
-            } else {
-                v.x -= dx;
-                v.y -= dy;
-            }
-            app.move_to(v);
+            let (px, py) = app.point(&e);
+            app.wheel(&e, px, py);
         });
         let app = self.clone();
         on::<PointerEvent>(&self.stage, "pointerdown", move |e| {
-            if e.button() > 1 || app.frames.borrow().is_empty() {
+            let on_tools = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.closest("#tools").ok().flatten().is_some());
+            if e.button() > 1 || on_tools || app.frames.borrow().is_empty() {
                 return;
             }
             e.prevent_default();
+            let _ = app.stage.focus();
             let _ = app.stage.set_pointer_capture(e.pointer_id());
-            app.drag.set(Some((e.pointer_id(), e.client_x() as f64, e.client_y() as f64)));
-            let _ = app.stage.class_list().add_1("dragging");
+            app.press(&e);
         });
         let app = self.clone();
         on::<PointerEvent>(&self.stage, "pointermove", move |e| {
-            let Some((id, x, y)) = app.drag.get().filter(|d| d.0 == e.pointer_id()) else { return };
-            let (nx, ny) = (e.client_x() as f64, e.client_y() as f64);
-            let mut v = app.view.get();
-            v.x += nx - x;
-            v.y += ny - y;
-            app.drag.set(Some((id, nx, ny)));
-            app.move_to(v);
+            app.drag_to(&e);
+            let _ = app.stage.class_list().toggle_with_force("dragging", matches!(*app.act.borrow(), Act::Pan { .. }));
         });
-        for name in ["pointerup", "pointercancel"] {
-            let app = self.clone();
-            on::<PointerEvent>(&self.stage, name, move |_| {
-                app.drag.set(None);
-                let _ = app.stage.class_list().remove_1("dragging");
-            });
-        }
+        let app = self.clone();
+        on::<PointerEvent>(&self.stage, "pointerup", move |e| {
+            app.release(&e);
+            let _ = app.stage.class_list().remove_1("dragging");
+        });
+        let app = self.clone();
+        on::<PointerEvent>(&self.stage, "pointercancel", move |_| {
+            app.cancel_drag();
+        });
+        let app = self.clone();
+        on::<PointerEvent>(&self.stage, "pointerleave", move |_| {
+            app.hover.set(None);
+            app.draw();
+        });
+        let app = self.clone();
+        on::<MouseEvent>(&self.stage, "dblclick", move |e| {
+            let on_tools = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.closest("#tools").ok().flatten().is_some());
+            if !on_tools {
+                let (px, py) = app.point(&e);
+                app.double_click_at(px, py);
+            }
+        });
+        // Typing makes Chrome scroll to the cursor. The canvas has its own way to move, so undo that.
+        let app = self.clone();
+        on::<Event>(&self.stage, "scroll", move |_| {
+            app.stage.set_scroll_left(0);
+            app.stage.set_scroll_top(0);
+        });
         let app = self.clone();
         on::<Event>(&window().unwrap(), "resize", move |_| {
             if app.fitted.get() {
@@ -254,12 +306,36 @@ impl App {
         let _ = self.doc.body().unwrap().class_list().toggle_with_force("dropping", on);
     }
 
-    fn point(&self, e: &MouseEvent) -> (f64, f64) {
+    pub fn page_doc(&self, screen: usize) -> Option<Document> {
+        self.frames.borrow().get(screen)?.iframe.content_document()
+    }
+
+    pub fn wheel(&self, e: &WheelEvent, px: f64, py: f64) {
+        let unit = match e.delta_mode() {
+            1 => 16.0,
+            2 => 400.0,
+            _ => 1.0,
+        };
+        let (dx, dy) = (e.delta_x() * unit, e.delta_y() * unit);
+        let mut v = self.view.get();
+        if e.ctrl_key() || e.meta_key() {
+            // Mouse wheels send big jumps and touchpads tiny ones; this keeps both smooth.
+            v = v.zoom_at(px, py, v.zoom * (-dy.clamp(-60.0, 60.0) * 0.005).exp());
+        } else if e.shift_key() && dx == 0.0 {
+            v.x -= dy;
+        } else {
+            v.x -= dx;
+            v.y -= dy;
+        }
+        self.move_to(v);
+    }
+
+    pub fn point(&self, e: &MouseEvent) -> (f64, f64) {
         let r = self.stage.get_bounding_client_rect();
         (e.client_x() as f64 - r.left(), e.client_y() as f64 - r.top())
     }
 
-    fn stage_size(&self) -> (f64, f64) {
+    pub fn stage_size(&self) -> (f64, f64) {
         (self.stage.client_width() as f64, self.stage.client_height() as f64)
     }
 
@@ -278,13 +354,13 @@ impl App {
         self.draw();
     }
 
-    fn move_to(&self, v: View) {
+    pub fn move_to(&self, v: View) {
         self.fitted.set(false);
         self.view.set(v.keep_visible(self.stage_size(), self.content_size()));
         self.draw();
     }
 
-    fn draw(&self) {
+    pub fn draw(&self) {
         let v = self.view.get();
         let style = self.world.style();
         let _ = style.set_property("transform", &format!("translate({}px,{}px) scale({})", v.x, v.y, v.zoom));
@@ -296,6 +372,7 @@ impl App {
             let _ = s.set_property("transform", &format!("translate({}px,{}px)", v.x + f.x * v.zoom, v.y - 28.0));
             let _ = s.set_property("max-width", &format!("{}px", (f.vp.w * v.zoom).max(56.0)));
         }
+        self.draw_marks();
     }
 
     fn busy(&self, text: &str) {
@@ -360,6 +437,10 @@ impl App {
     fn show_page(self: &Rc<Self>, page: Page) -> Result<(), JsValue> {
         // Prepare both screens first, so a problem leaves the old page in place.
         let html = SCREENS.iter().map(|s| page.html(s.1)).collect::<Result<Vec<_>, _>>()?;
+        *self.typing.borrow_mut() = None;
+        *self.changes.borrow_mut() = Changes::default();
+        self.pick.set(None);
+        self.hover.set(None);
         for f in self.frames.borrow_mut().drain(..) {
             f.holder.remove();
             f.label.remove();
@@ -383,7 +464,11 @@ impl App {
             label.set_class_name("label");
             label.set_text_content(Some(&format!("{name} · {}", vp.w)));
             let app = self.clone();
-            on::<Event>(&iframe, "load", move |_| app.measure(i));
+            on::<Event>(&iframe, "load", move |_| {
+                app.connect_page(i);
+                app.measure(i);
+                app.draw();
+            });
             self.frames.borrow_mut().push(Frame { vp, x, height: Cell::new(vp.h), holder: holder.clone(), label: label.clone(), iframe: iframe.clone() });
             holder.append_child(&iframe)?;
             self.world.append_child(&holder)?;
@@ -402,27 +487,39 @@ impl App {
     }
 
     /// Make the frame exactly as tall as its page.
-    fn measure(&self, i: usize) {
+    pub fn measure(&self, i: usize) {
         let frames = self.frames.borrow();
         let Some(f) = frames.get(i) else { return };
         let Some(root) = f.iframe.content_document().and_then(|d| d.document_element()) else { return };
         let set = |h: f64| {
             let _ = f.holder.style().set_property("height", &format!("{h}px"));
         };
+        let own = f.iframe.content_document().and_then(|d| d.query_selector("[data-nudge-own]").ok()?);
+        if let Some(own) = &own {
+            own.set_text_content(Some(OWN));
+        }
         set(f.vp.h);
         let before = root.get_bounding_client_rect().height();
         let height = (root.scroll_height() as f64).max(before.ceil()).max(f.vp.h);
         set(height);
         // Pages set to "one full screen tall" would stretch with the frame. Hold them at one screen.
         if (root.get_bounding_client_rect().height() - before).abs() > 1.0 {
-            if let Some(own) = f.iframe.content_document().and_then(|d| d.query_selector("[data-nudge-own]").ok()?) {
-                let text = own.text_content().unwrap_or_default();
-                own.set_text_content(Some(&format!("{text}html{{height:{before}px!important;min-height:0!important}}")));
+            if let Some(own) = &own {
+                own.set_text_content(Some(&format!("{OWN}html{{height:{before}px!important;min-height:0!important}}")));
             }
         }
         f.height.set(height);
-        drop(frames);
-        self.draw();
+    }
+
+    /// While typing, only ever make the frame taller, so nothing jumps.
+    pub fn grow(&self, i: usize) {
+        let frames = self.frames.borrow();
+        let Some(f) = frames.get(i) else { return };
+        let Some(root) = f.iframe.content_document().and_then(|d| d.document_element()) else { return };
+        let height = f.height.get().max(root.scroll_height() as f64);
+        let _ = f.holder.style().set_property("height", &format!("{height}px"));
+        f.height.set(height);
+        root.set_scroll_top(0);
     }
 
     fn list_missing(&self, missing: &[Missing]) -> Result<(), JsValue> {
