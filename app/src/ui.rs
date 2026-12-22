@@ -33,6 +33,8 @@ pub struct App {
     page: RefCell<Option<Page>>,
     files: RefCell<Option<Rc<FileSet>>>,
     drag: Cell<Option<(i32, f64, f64)>>,
+    /// Counts "something is over the window" events, to know when dragging has really stopped.
+    drags: Cell<u32>,
 }
 
 fn on<E: JsCast + 'static>(target: &EventTarget, name: &str, f: impl FnMut(E) + 'static) {
@@ -58,6 +60,7 @@ pub fn start() {
         page: RefCell::default(),
         files: RefCell::default(),
         drag: Cell::new(None),
+        drags: Cell::new(0),
     });
     app.connect_buttons();
     app.connect_canvas();
@@ -106,6 +109,7 @@ impl App {
                     })
                     .collect::<Vec<_>>();
                 input.set_value("");
+                app.set_dropping(false);
                 if !named.is_empty() {
                     app.take_files(named);
                 }
@@ -191,38 +195,42 @@ impl App {
         });
     }
 
-    /// While something is dragged over the window, the (invisible) folder picker covers it, so Chrome
-    /// itself reads the dropped folder. Reading it from code is refused when Nudge is a plain file.
+    /// While a folder is dragged over the window, the (invisible) folder picker covers it, so Chrome
+    /// itself reads the folder. Reading it from code is refused when Nudge is a plain file.
     fn connect_drop(self: &Rc<Self>) {
-        let dropping = |app: &App, on: bool| {
-            let _ = app.doc.body().unwrap().class_list().toggle_with_force("dropping", on);
+        // A folder is one item without a file type.
+        let one_folder = |e: &DragEvent| {
+            let items = e.data_transfer().map(|d| d.items());
+            items.is_some_and(|i| i.length() == 1 && i.get(0).is_some_and(|x| x.kind() == "file" && x.type_().is_empty()))
         };
         for name in ["dragenter", "dragover"] {
             let app = self.clone();
             on::<DragEvent>(&self.doc, name, move |e| {
-                e.prevent_default();
-                dropping(&app, true);
+                app.drags.set(app.drags.get().wrapping_add(1));
+                app.set_dropping(true);
+                let on_picker = e.target() == Some(app.el("folder").into());
+                // Saying "I'll handle it" here would keep the folder from reaching the picker.
+                if !(on_picker && one_folder(&e)) {
+                    e.prevent_default();
+                }
             });
         }
         let app = self.clone();
-        on::<DragEvent>(&self.doc, "dragleave", move |e| {
-            if e.related_target().is_none() {
-                dropping(&app, false);
-            }
-        });
+        // Chrome also sends this just before a drop, so the picker must stay a moment longer.
+        on::<DragEvent>(&self.doc, "dragleave", move |_| app.hide_picker_soon());
         let app = self.clone();
         on::<DragEvent>(&self.doc, "drop", move |e| {
-            dropping(&app, false);
-            let Some(data) = e.data_transfer() else { return e.prevent_default() };
-            let items = data.items();
-            let folders = (0..items.length())
-                .filter_map(|i| items.get(i)?.webkit_get_as_entry().ok()?)
-                .filter(|entry| entry.is_directory())
-                .count();
-            if folders == 1 && items.length() == 1 {
-                return app.busy("Reading the folder…"); // The folder picker takes it from here.
+            let items = e.data_transfer().map(|d| d.items());
+            let folders = items.map_or(0, |items| {
+                (0..items.length()).filter_map(|i| items.get(i)?.webkit_get_as_entry().ok()?).filter(|x| x.is_directory()).count()
+            });
+            if folders == 1 && one_folder(&e) && e.target() == Some(app.el("folder").into()) {
+                app.hide_picker_soon(); // Chrome now gives the folder to the picker.
+                return;
             }
             e.prevent_default();
+            app.set_dropping(false);
+            let Some(data) = e.data_transfer() else { return };
             let list = data.files().map_or(vec![], |l| (0..l.length()).filter_map(|i| l.item(i)).collect::<Vec<File>>());
             if folders > 0 || list.is_empty() {
                 app.say("Put the page and its files in one folder, then drop that folder here.");
@@ -230,6 +238,20 @@ impl App {
                 app.take_files(list.into_iter().map(|f| (f.name(), Source::File(f))).collect());
             }
         });
+    }
+
+    fn hide_picker_soon(self: &Rc<Self>) {
+        let (app, seen) = (self.clone(), self.drags.get());
+        let later = Closure::once_into_js(move || {
+            if app.drags.get() == seen {
+                app.set_dropping(false);
+            }
+        });
+        let _ = window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(later.unchecked_ref(), 300);
+    }
+
+    fn set_dropping(&self, on: bool) {
+        let _ = self.doc.body().unwrap().class_list().toggle_with_force("dropping", on);
     }
 
     fn point(&self, e: &MouseEvent) -> (f64, f64) {
