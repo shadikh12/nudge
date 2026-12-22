@@ -219,12 +219,16 @@ impl App {
         let page = self.page.borrow();
         let Some(page) = page.as_ref() else { return (String::new(), Json::Null) };
         let title = page.title.trim();
-        let mut t = format!("Please make these changes to my website page \"{}\" (saved file: {}", if title.is_empty() { &page.file } else { title }, page.file);
+        let mut t = format!("Please make these changes to my website page \"{}\" ({}: {}", if title.is_empty() { &page.file } else { title }, if page.built.is_some() { "template" } else { "saved file" }, page.file);
         if let Some(a) = &page.address {
             t += &format!(", address: {a}");
         }
         t += ").\n";
+        if let Some(o) = page.origin() {
+            t += &o;
+        } else {
         t += "I made them by hand on a saved copy, so find each item in the real source code first. The saved copy may have generated class names; match by the text if needed.\n";
+        }
         if entries.iter().any(|e| e.screens.len() == 1) {
             t += "A change for one screen only must not affect the other one: use a media query (or the project's own breakpoints).\n";
         }
@@ -320,7 +324,7 @@ impl App {
         let json = map([
             ("made_with", "Nudge".into()),
             ("version", 1.0.into()),
-            ("page", map([("title", title.into()), ("file", page.file.clone().into()), ("address", page.address.clone().into())])),
+            ("page", map([("title", title.into()), ("file", page.file.clone().into()), ("address", page.address.clone().into()), ("made_from", page.built.clone().into())])),
             ("screens", Json::List(SCREENS.iter().map(|s| map([("name", s.0.into()), ("width", s.1.w.into())])).collect())),
             ("changes", Json::List(list)),
             ("notes", Json::List(notes)),

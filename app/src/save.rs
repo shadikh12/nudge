@@ -10,15 +10,15 @@ use std::rc::Rc;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::*;
 
-const STORES: [&str; 4] = ["recent", "pages", "changes", "pictures"];
+const STORES: [&str; 5] = ["recent", "pages", "changes", "pictures", "site"];
 
-fn get(o: &JsValue, k: &str) -> JsValue {
+pub fn get(o: &JsValue, k: &str) -> JsValue {
     Reflect::get(o, &k.into()).unwrap_or(JsValue::UNDEFINED)
 }
-fn text(o: &JsValue, k: &str) -> String {
+pub fn text(o: &JsValue, k: &str) -> String {
     get(o, k).as_string().unwrap_or_default()
 }
-fn object(items: &[(&str, JsValue)]) -> JsValue {
+pub fn object(items: &[(&str, JsValue)]) -> JsValue {
     let o = Object::new();
     for (k, v) in items {
         let _ = Reflect::set(&o, &(*k).into(), v);
@@ -50,7 +50,7 @@ async fn finish(t: &IdbTransaction) -> Result<(), JsValue> {
 
 async fn open() -> Result<IdbDatabase, JsValue> {
     let factory = window().unwrap().indexed_db()?.ok_or("no storage")?;
-    let r = factory.open_with_u32("nudge", 1)?;
+    let r = factory.open_with_u32("nudge", 2)?;
     let r2 = r.clone();
     let make = Closure::once_into_js(move || {
         if let Ok(db) = r2.result() {
@@ -64,7 +64,7 @@ async fn open() -> Result<IdbDatabase, JsValue> {
     Ok(wait(&r).await?.unchecked_into())
 }
 
-async fn write(items: Vec<(&str, String, JsValue)>) -> Result<(), JsValue> {
+pub async fn write(items: Vec<(&str, String, JsValue)>) -> Result<(), JsValue> {
     let db = open().await?;
     let names = Array::new();
     items.iter().for_each(|i| { names.push(&i.0.into()); });
@@ -77,7 +77,7 @@ async fn write(items: Vec<(&str, String, JsValue)>) -> Result<(), JsValue> {
     done
 }
 
-async fn read(store: &str, key: &str) -> Result<JsValue, JsValue> {
+pub async fn read(store: &str, key: &str) -> Result<JsValue, JsValue> {
     let db = open().await?;
     let v = wait(&db.transaction_with_str(store)?.object_store(store)?.get(&key.into())?).await;
     db.close();
@@ -96,7 +96,7 @@ async fn recent() -> Result<Vec<JsValue>, JsValue> {
 async fn remove(key: &str) -> Result<(), JsValue> {
     let db = open().await?;
     let names = Array::new();
-    STORES.iter().for_each(|s| { names.push(&(*s).into()); });
+    STORES[..4].iter().for_each(|s| { names.push(&(*s).into()); });
     let t = db.transaction_with_str_sequence_and_mode(&names, IdbTransactionMode::Readwrite)?;
     for s in &STORES[..3] {
         t.object_store(s)?.delete(&key.into())?;
@@ -263,8 +263,11 @@ impl App {
         let app = self.rc();
         spawn_local(async move {
             let last = recent().await.unwrap_or_default();
+            app.load_site().await;
             if let Some(first) = last.first() {
                 app.open_saved(text(first, "key"));
+            } else {
+                app.show_site();
             }
         });
     }

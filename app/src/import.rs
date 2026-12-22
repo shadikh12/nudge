@@ -16,6 +16,7 @@ const SAFETY: &str = "default-src 'none'; img-src blob: data:; media-src blob: d
 pub const OWN: &str = "noscript{display:none!important}*,*::before,*::after{transition:none!important}\
 [contenteditable]{outline:0!important;user-select:text!important;cursor:text!important}";
 
+#[derive(Clone)]
 pub enum Source {
     File(web_sys::File),
     /// From work that was saved in the browser.
@@ -83,7 +84,7 @@ impl FileSet {
         }
     }
 
-    async fn text(&self, i: usize) -> Result<String, JsValue> {
+    pub async fn text(&self, i: usize) -> Result<String, JsValue> {
         let data = self.bytes(i).await?;
         let decoder = TextDecoder::new_with_label(&files::encoding(&data)).or_else(|_| TextDecoder::new())?;
         decoder.decode_with_u8_array(&data)
@@ -93,7 +94,8 @@ impl FileSet {
     pub fn pages(&self) -> Vec<usize> {
         let is_page = |p: &str| {
             let p = p.to_lowercase();
-            p.ends_with(".html") || p.ends_with(".htm") || is_single(&p)
+            !crate::site::skipped(&p) &&
+            (p.ends_with(".html") || p.ends_with(".htm") || is_single(&p))
         };
         let all: Vec<usize> = (0..self.paths.len()).filter(|&i| is_page(&self.paths[i])).collect();
         let main: Vec<usize> =
@@ -127,6 +129,8 @@ pub struct Page {
     pub key: String,
     /// The internet address Chrome wrote into the saved file.
     pub address: Option<String>,
+    /// How Nudge put this page together from a website's templates.
+    pub built: Option<String>,
     which: usize,
     doc: Document,
     set: Rc<FileSet>,
@@ -260,6 +264,7 @@ impl Page {
             title: doc.title(),
             key: format!("{file}|{:016x}", fingerprint(&html)),
             address: saved_from(&html),
+            built: crate::site::built(&html),
             which,
             file,
             missing: vec![],

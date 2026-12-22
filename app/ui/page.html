@@ -144,27 +144,38 @@
 <section id="start">
   <div class="card">
     <h1>Open a page from your website</h1>
-    <ol>
-      <li>Open the page in Chrome, as a visitor sees it, and press <kbd>Ctrl</kbd> + <kbd>S</kbd>.</li>
-      <li>At “Save as type” choose <b>Webpage, Single File</b>. It keeps the CSS and pictures inside.</li>
-      <li>Choose that file here, or drag it onto this window.</li>
-    </ol>
+    <p class="lead">Choose the folder of your whole website once. Nudge finds its pages and connects their CSS, Tailwind, fonts and pictures by itself.</p>
     <div class="row">
-      <button id="choose-files" class="main">Choose the file</button>
+      <button id="choose-folder" class="main">Choose your website's folder</button>
+      <button id="choose-files">Choose one file</button>
       <button id="try-sample">Try a sample page</button>
-      <button id="choose-folder">Choose a folder</button>
       <button id="close-start" hidden>Cancel</button>
     </div>
-    <p class="small">Saved it as “Webpage, Complete”? Then choose the folder that holds both the page and its “_files” folder.</p>
-    <p class="small">Chrome may ask if you want to “upload” the files. That is only its wording: they stay on this computer, and your originals are never changed.</p>
+    <p class="small">Chrome will ask if you want to “upload” the files. That is only its wording: they stay on this computer, and your originals are never changed.</p>
+    <details>
+      <summary>I don't have the website's folder</summary>
+      <ol>
+        <li>Open the page in Chrome, as a visitor sees it, and press <kbd>Ctrl</kbd> + <kbd>S</kbd>.</li>
+        <li>At “Save as type” choose <b>Webpage, Single File</b>. It keeps the CSS and pictures inside.</li>
+        <li>Press “Choose one file” here and choose it, or drag it onto this window.</li>
+      </ol>
+      <p class="small">Saved it as “Webpage, Complete”? Then choose the folder that holds both the page and its “_files” folder.</p>
+    </details>
     <p id="message" role="status" hidden></p>
+    <div id="choose-page" hidden>
+      <h2 id="pages-title" dir="auto"></h2>
+      <div id="page-options" hidden>
+        <div id="page-lang" class="pair" role="group" aria-label="Language"></div>
+        <div id="page-theme" class="pair" role="group" aria-label="Colours"></div>
+        <input id="page-search" type="search" placeholder="Find a page" aria-label="Find a page">
+      </div>
+      <div id="pages"></div>
+      <p id="no-pages" class="small" hidden>No page has that name.</p>
+      <div class="again"><p id="site-when" class="small"></p><button id="site-again" hidden>Read the folder again</button></div>
+    </div>
     <div id="recent" hidden>
       <h2>Or continue where you stopped</h2>
       <div id="recent-list"></div>
-    </div>
-    <div id="choose-page" hidden>
-      <h2>This folder has several pages. Which one?</h2>
-      <div id="pages"></div>
     </div>
   </div>
 </section>

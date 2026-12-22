@@ -182,7 +182,18 @@ kbd { font: inherit; font-size: 14px; border: 1px solid var(--line); border-bott
 #message { margin-top: 18px; padding: 12px 14px; border-radius: 8px; background: var(--pick-soft); color: #0c447c; }
 #message.problem { background: var(--warn-soft); color: var(--warn); }
 #pages { display: grid; gap: 6px; max-height: 240px; overflow: auto; padding: 3px; }
-#pages button { overflow: hidden; text-overflow: ellipsis; display: block; text-align: start; }
+#pages button { display: flex; justify-content: space-between; gap: 16px; text-align: start; min-width: 0; }
+#pages button[hidden], #page-options[hidden] { display: none; }
+#pages span { color: var(--quiet); font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+.lead { font-size: 17px; margin: 12px 0 22px; }
+details { margin-top: 14px; }
+summary { cursor: pointer; padding: 6px 0; }
+#page-options { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+#page-options .pair { display: flex; gap: 4px; }
+#page-options .pair[hidden] { display: none; }
+#page-search { flex: 1; min-width: 150px; min-height: 40px; font: inherit; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; }
+.again { display: flex; align-items: center; gap: 16px; }
+.again p { flex: 1; margin: 12px 0; }
 
 #drop { position: fixed; inset: 12px; z-index: 9; display: none; place-items: center; font-size: 24px; font-weight: 600; color: var(--pick); background: rgb(230 241 251 / .94); border: 3px dashed var(--pick); border-radius: 16px; pointer-events: none; }
 .dropping #drop { display: grid; }

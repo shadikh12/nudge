@@ -8,6 +8,7 @@ use crate::import::{is_single, FileSet, Missing, Page, Source, OWN};
 use crate::json::Json;
 use crate::layers::Row;
 use crate::snap::Guide;
+use crate::site::{Known, Lone, Site};
 use crate::state::History;
 use crate::{sample, view::View};
 use js_sys::{futures::spawn_local, Reflect};
@@ -79,6 +80,12 @@ pub struct App {
     pub space: Cell<bool>,
     /// Counts "something is over the window" events, to know when dragging has really stopped.
     drags: Cell<u32>,
+    /// The website folder that was chosen, and what was read from it.
+    pub site: RefCell<Option<(Rc<Site>, Rc<Known>)>>,
+    pub lang: RefCell<String>,
+    pub light: Cell<bool>,
+    /// A page that opens as soon as its website's folder is chosen.
+    pub waiting: RefCell<Option<Lone>>,
 }
 
 pub fn on<E: JsCast + 'static>(target: &EventTarget, name: &str, f: impl FnMut(E) + 'static) {
@@ -130,6 +137,10 @@ pub fn start() {
         toasts: Cell::new(0),
         space: Cell::new(false),
         drags: Cell::new(0),
+        site: RefCell::default(),
+        lang: RefCell::default(),
+        light: Cell::new(false),
+        waiting: RefCell::default(),
     });
     app.connect_buttons();
     app.connect_canvas();
@@ -179,6 +190,8 @@ impl App {
             a.stop_typing();
             a.close_note(true);
             a.show_recent();
+            a.show_site();
+            a.show("message", false);
             a.show("start", true);
         });
         self.click("undo", |a| a.undo(true));
@@ -194,6 +207,9 @@ impl App {
         });
         self.click("close-start", |a| a.show("start", false));
         self.click("choose-folder", |a| a.el("folder").click());
+        self.click("site-again", |a| a.el("folder").click());
+        let app = self.clone();
+        on::<Event>(&self.el("page-search"), "input", move |_| app.search_pages());
         self.click("choose-files", |a| a.el("files").click());
         self.click("try-sample", |a| a.take_files(sample::files()));
         self.click("zoom-in", |a| a.zoom_middle(a.view.get().step(true)));
@@ -524,12 +540,19 @@ impl App {
     }
 
     fn take_files(self: &Rc<Self>, list: Vec<(String, Source)>) {
+        if let Some(site) = Site::from(&list) {
+            return self.take_site(site);
+        }
         let set = Rc::new(FileSet::new(list));
         let pages = set.pages();
         *self.files.borrow_mut() = Some(set.clone());
         let box_ = self.el("pages");
         box_.set_text_content(None);
         self.show("choose-page", pages.len() > 1);
+        self.show("page-options", false);
+        self.show("site-again", false);
+        self.el("site-when").set_text_content(None);
+        self.el("pages-title").set_text_content(Some("This folder has several pages. Which one?"));
         match pages[..] {
             [] => self.say("There is no web page (.html file) in there. Choose the folder where you saved the page."),
             [one] => self.open(one),
@@ -558,23 +581,36 @@ impl App {
         spawn_local(async move {
             let work = async {
                 let (set, which) = if is_single(&set.paths[which]) { (Rc::new(set.unpack(which).await?), 0) } else { (set, which) };
-                if set.is_template(which).await? {
-                    app.say("This file is a building block of your website, so the CSS is not connected to it. Open the finished page in Chrome instead, as a visitor sees it, and save it from there with Ctrl + S.");
-                    return Ok(());
-                }
-                *app.files.borrow_mut() = Some(set.clone());
-                let page = Page::open(set, which).await?;
-                let no_style = page.missing.iter().any(|m| matches!(m, Missing::Style(_)));
-                app.show_with_earlier(page, true).await?;
-                // A page without its CSS looks broken, so say why right away.
-                app.show("missing", no_style);
-                Ok(())
+                let lone = if set.is_template(which).await? { Some(Lone { name: set.paths[which].clone(), text: set.text(which).await? }) } else { None };
+                Ok::<_, JsValue>((set, which, lone))
             };
-            if let Err::<(), JsValue>(e) = work.await {
-                console::error_1(&e);
-                app.say("Nudge couldn't open this page. Save it again in Chrome as “Webpage, Single File” and retry.");
+            match work.await {
+                Ok((_, _, Some(lone))) => app.open_lone(lone),
+                Ok((set, which, None)) => app.open_set(set, which).await,
+                Err(e) => {
+                    console::error_1(&e);
+                    app.say("Nudge couldn't open this page. Save it again in Chrome as “Webpage, Single File” and retry.");
+                }
             }
         });
+    }
+
+    pub async fn open_set(&self, set: Rc<FileSet>, which: usize) {
+        let work = async {
+            // The old page must be saved with its own files first.
+            self.save_now().await;
+            *self.files.borrow_mut() = Some(set.clone());
+            let page = Page::open(set, which).await?;
+            let no_style = page.missing.iter().any(|m| matches!(m, Missing::Style(_)));
+            self.show_with_earlier(page, true).await?;
+            // A page without its CSS looks broken, so say why right away.
+            self.show("missing", no_style);
+            Ok(())
+        };
+        if let Err::<(), JsValue>(e) = work.await {
+            console::error_1(&e);
+            self.say("Nudge couldn't open this page. Save it again in Chrome as “Webpage, Single File” and retry.");
+        }
     }
 
     /// Show a page together with earlier work on it. "chosen" means the person just picked its files.
