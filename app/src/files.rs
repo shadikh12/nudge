@@ -75,6 +75,10 @@ impl Index {
         if is_inline(url) {
             return None;
         }
+        // Pages saved as a single file name their parts by full address.
+        if let Some(&i) = self.exact.get(url).or_else(|| self.exact.get(url.split('#').next()?)) {
+            return Some(i);
+        }
         let bare = &url[..url.find(['?', '#']).unwrap_or(url.len())];
         let web = bare.contains("://") || bare.starts_with("//");
         // Some saved files keep "?" or "%20" in their real name, so try the raw text too.

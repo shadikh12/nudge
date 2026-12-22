@@ -178,6 +178,7 @@ kbd { font: inherit; font-size: 14px; border: 1px solid var(--line); border-bott
 .row { display: flex; flex-wrap: wrap; gap: 10px; }
 .row button { min-height: 46px; padding: 0 18px; }
 .small { color: var(--quiet); margin-top: 20px; font-size: 14px; }
+.small + .small { margin-top: 8px; }
 #message { margin-top: 18px; padding: 12px 14px; border-radius: 8px; background: var(--pick-soft); color: #0c447c; }
 #message.problem { background: var(--warn-soft); color: var(--warn); }
 #pages { display: grid; gap: 6px; max-height: 240px; overflow: auto; padding: 3px; }

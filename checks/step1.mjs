@@ -1,23 +1,10 @@
 // Step 1: import and canvas. Run: node checks/step1.mjs <folder for pictures>
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { root, check, sleep, tab, LOADED, nudge, pick, run } from "./lib.mjs";
+import { same } from "./same.mjs";
 
-// Position and look of every item, in page order.
-const MEASURE = `(doc=>{const w=doc.defaultView;w.scrollTo(0,0);return [...doc.body.querySelectorAll('*')].map(e=>{const r=e.getBoundingClientRect(),c=w.getComputedStyle(e);
- return {t:e.localName,id:e.id,r:[r.x,r.y+w.scrollY,r.width,r.height].map(v=>Math.round(v*100)/100),c:[c.color,c.backgroundColor,c.fontSize,c.fontWeight,c.fontFamily,c.display,c.direction,c.letterSpacing,c.borderRadius,c.padding,c.margin].join('|')}})})`;
-
-async function same(name, t, file) {
-  for (const [i, w, h] of [[0, 1280, 800], [1, 390, 844]]) {
-    const o = await tab(pathToFileURL(join(root, file)).href, w, h);
-    await sleep(250);
-    const [a, b] = [await o.js(MEASURE + "(document)"), await t.js(MEASURE + `(document.querySelectorAll('.frame iframe')[${i}].contentDocument)`)];
-    const diff = a.map((x, k) => [x, b[k]]).filter(([x, y]) => x.t !== "noscript" && x.t !== "sticky" && JSON.stringify(x) !== JSON.stringify(y));
-    check(`${name} at ${w}px: all ${a.length} items match the original`, a.length === b.length && !diff.length, `${a.length}/${b.length} ${diff.length} differ: ` + JSON.stringify(diff.slice(0, 4)));
-  }
-}
 const hash = d => readdirSync(d, { recursive: true }).map(f => join(d, f)).filter(f => statSync(f).isFile()).map(f => createHash("sha1").update(readFileSync(f)).digest("hex")).join();
 
 const jobs = {

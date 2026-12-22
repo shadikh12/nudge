@@ -4,7 +4,7 @@ use crate::css::Viewport;
 use crate::add::{Pic, Tool};
 use crate::changes::{Changes, Comment};
 use crate::edit::{Act, Pick, Typing};
-use crate::import::{FileSet, Missing, Page, Source, OWN};
+use crate::import::{is_single, FileSet, Missing, Page, Source, OWN};
 use crate::json::Json;
 use crate::layers::Row;
 use crate::snap::Guide;
@@ -531,9 +531,6 @@ impl App {
         box_.set_text_content(None);
         self.show("choose-page", pages.len() > 1);
         match pages[..] {
-            [] if set.paths.iter().any(|p| p.to_lowercase().ends_with(".mhtml")) => {
-                self.say("This page was saved as a “single file”. Save it again and choose “Webpage, Complete”.")
-            }
             [] => self.say("There is no web page (.html file) in there. Choose the folder where you saved the page."),
             [one] => self.open(one),
             _ => {
@@ -559,13 +556,23 @@ impl App {
         self.busy("Opening the page…");
         let app = self.clone();
         spawn_local(async move {
-            let done = match Page::open(set, which).await {
-                Ok(page) => app.show_with_earlier(page, true).await,
-                Err(e) => Err(e),
+            let work = async {
+                let (set, which) = if is_single(&set.paths[which]) { (Rc::new(set.unpack(which).await?), 0) } else { (set, which) };
+                if set.is_template(which).await? {
+                    app.say("This file is a building block of your website, so the CSS is not connected to it. Open the finished page in Chrome instead, as a visitor sees it, and save it from there with Ctrl + S.");
+                    return Ok(());
+                }
+                *app.files.borrow_mut() = Some(set.clone());
+                let page = Page::open(set, which).await?;
+                let no_style = page.missing.iter().any(|m| matches!(m, Missing::Style(_)));
+                app.show_with_earlier(page, true).await?;
+                // A page without its CSS looks broken, so say why right away.
+                app.show("missing", no_style);
+                Ok(())
             };
-            if let Err(e) = done {
+            if let Err::<(), JsValue>(e) = work.await {
                 console::error_1(&e);
-                app.say("Nudge couldn't open this page. Save it again as “Webpage, Complete” and retry.");
+                app.say("Nudge couldn't open this page. Save it again in Chrome as “Webpage, Single File” and retry.");
             }
         });
     }
@@ -752,7 +759,7 @@ impl App {
         let list = self.el("missing-list");
         list.set_text_content(None);
         let mut words = vec![];
-        for kind in 0..4 {
+        for kind in [2, 0, 1, 3] {
             let names: Vec<&String> = missing
                 .iter()
                 .filter_map(|m| match (kind, m) {
@@ -766,7 +773,7 @@ impl App {
             let (one, many, why) = [
                 ("picture", "pictures", "Their places stay empty."),
                 ("font", "fonts", "The text shows in a similar font unless this one is installed on your computer."),
-                ("style file", "style files", "Parts of the page may look wrong. Try saving the page again as “Webpage, Complete”."),
+                ("style file", "style files", "The page looks wrong without its CSS. Save it again in Chrome as “Webpage, Single File”, so everything stays together."),
                 ("embedded item", "embedded items", "Videos, maps and similar items come from the internet, so they stay empty."),
             ][kind];
             let title = format!("{} {}", names.len(), if names.len() == 1 { one } else { many });

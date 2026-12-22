@@ -9,6 +9,7 @@ pub mod files;
 pub mod import;
 mod item;
 pub mod json;
+pub mod mhtml;
 mod layers;
 mod panel;
 mod png;

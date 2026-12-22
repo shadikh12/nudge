@@ -31,7 +31,41 @@ pub struct FileSet {
     used: RefCell<BTreeSet<usize>>,
 }
 
+/// Chrome's "Webpage, Single File".
+pub fn is_single(path: &str) -> bool {
+    let p = path.to_lowercase();
+    p.ends_with(".mhtml") || p.ends_with(".mht")
+}
+
 impl FileSet {
+    /// Take a single-file page apart: the page first, then its CSS and pictures under their own addresses.
+    pub async fn unpack(&self, i: usize) -> Result<FileSet, JsValue> {
+        let parts = crate::mhtml::parse(&self.bytes(i).await?).ok_or("not a saved page")?;
+        let name = files::name(&self.paths[i]);
+        let stem = name.rsplit_once('.').map_or(name, |n| n.0);
+        let mut list = vec![];
+        for (n, p) in parts.into_iter().enumerate() {
+            if n == 0 {
+                let mut page = format!("<!-- saved from url=(0){} -->\n", p.place.replace("--", "%2D%2D")).into_bytes();
+                page.extend(p.data);
+                list.push((format!("{stem}.html"), Source::Kept(Uint8Array::from(&page[..]))));
+            } else if p.kind != "text/html" && !p.place.is_empty() {
+                list.push((p.place, Source::Kept(Uint8Array::from(&p.data[..]))));
+            }
+        }
+        Ok(FileSet::new(list))
+    }
+
+    /// Files from inside a website's project ("{% extends ... %}") only become a page when the site runs.
+    pub async fn is_template(&self, i: usize) -> Result<bool, JsValue> {
+        let text = self.text(i).await?;
+        let mut parts = text.split("{%").skip(1);
+        Ok(parts.any(|p| {
+            let p = p.trim_start_matches(['-', '+']).trim_start();
+            ["extends ", "block ", "include ", "load ", "import ", "from ", "url ", "static ", "csrf_token", "render "].iter().any(|w| p.starts_with(w))
+        }))
+    }
+
     pub fn new(list: Vec<(String, Source)>) -> Self {
         let (paths, sources): (Vec<_>, Vec<_>) = list.into_iter().unzip();
         FileSet { index: Index::new(paths.clone()), paths, sources, used: RefCell::default() }
@@ -59,7 +93,7 @@ impl FileSet {
     pub fn pages(&self) -> Vec<usize> {
         let is_page = |p: &str| {
             let p = p.to_lowercase();
-            p.ends_with(".html") || p.ends_with(".htm")
+            p.ends_with(".html") || p.ends_with(".htm") || is_single(&p)
         };
         let all: Vec<usize> = (0..self.paths.len()).filter(|&i| is_page(&self.paths[i])).collect();
         let main: Vec<usize> =

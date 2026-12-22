@@ -136,7 +136,7 @@
 </aside>
 
 <section id="missing" aria-label="Files that were not found" hidden>
-  <h2>Not in the folder you chose</h2>
+  <h2>Not found with this page</h2>
   <div id="missing-list"></div>
   <button id="missing-close">Close</button>
 </section>
@@ -145,16 +145,17 @@
   <div class="card">
     <h1>Open a page from your website</h1>
     <ol>
-      <li>In Chrome, open the page and press <kbd>Ctrl</kbd> + <kbd>S</kbd>.</li>
-      <li>Choose “Webpage, Complete” and save it in a new, empty folder.</li>
-      <li>Choose that folder here, or drag it onto this window.</li>
+      <li>Open the page in Chrome, as a visitor sees it, and press <kbd>Ctrl</kbd> + <kbd>S</kbd>.</li>
+      <li>At “Save as type” choose <b>Webpage, Single File</b>. It keeps the CSS and pictures inside.</li>
+      <li>Choose that file here, or drag it onto this window.</li>
     </ol>
     <div class="row">
-      <button id="choose-folder" class="main">Choose the folder</button>
+      <button id="choose-files" class="main">Choose the file</button>
       <button id="try-sample">Try a sample page</button>
-      <button id="choose-files">Choose files instead</button>
+      <button id="choose-folder">Choose a folder</button>
       <button id="close-start" hidden>Cancel</button>
     </div>
+    <p class="small">Saved it as “Webpage, Complete”? Then choose the folder that holds both the page and its “_files” folder.</p>
     <p class="small">Chrome may ask if you want to “upload” the files. That is only its wording: they stay on this computer, and your originals are never changed.</p>
     <p id="message" role="status" hidden></p>
     <div id="recent" hidden>
@@ -187,7 +188,7 @@
   </div>
 </section>
 <div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-again">Start again from the original</button><button id="toast-close">OK</button></div>
-<div id="drop" aria-hidden="true">Drop the folder to open it</div>
+<div id="drop" aria-hidden="true">Drop the page to open it</div>
 <input id="folder" type="file" webkitdirectory multiple tabindex="-1" aria-hidden="true">
 <input id="files" type="file" multiple hidden>
 <input id="picture" type="file" accept="image/*" hidden>
